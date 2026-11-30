@@ -1,0 +1,115 @@
+{
+  "GSE41037": {
+    "age": {"column": "age"},
+    "sex": {"column": "gender", "map": {"female": "female", "male": "male", "NA": null}},
+    "disease": {"column": "diseasestatus", "map": {
+      "1; control": "control",
+      "2; schizophrenia patient": "schizophrenia",
+      "3; bipolar patient": "bipolar disorder"
+    }},
+    "smoking": null,
+    "ethnicity": null,
+    "tissue": {"column": "tissue", "map": {"whole blood": "whole blood"}},
+    "sbp": null,
+    "dbp": null
+  },
+  "GSE40279": {
+    "age": {"column": "age (y)"},
+    "sex": {"column": "gender", "map": {"F": "female", "M": "male"}},
+    "disease": null,
+    "smoking": null,
+    "ethnicity": {"column": "ethnicity", "map": {
+      "Caucasian - European": "european",
+      "Hispanic - Mexican": "hispanic"
+    }},
+    "tissue": {"column": "tissue", "map": {"whole blood": "whole blood"},
+               "note": "not 'source': it holds the collection sites (UCSD, Utah, ...)"},
+    "sbp": null,
+    "dbp": null
+  },
+  "GSE42861": {
+    "age": {"column": "age"},
+    "sex": {"column": "gender", "map": {"f": "female", "m": "male"}},
+    "disease": {"column": "disease state", "map": {
+      "Normal": "control",
+      "rheumatoid arthritis": "rheumatoid arthritis"
+    }},
+    "smoking": {"column": "smoking status", "map": {
+      "current": "current",
+      "ex": "former",
+      "na": null,
+      "never": "never",
+      "occasional": "occasional"
+    }},
+    "ethnicity": null,
+    "tissue": {"column": "cell type", "map": {"PBL": "leukocytes"},
+               "note": "PBL = peripheral blood leukocytes"},
+    "sbp": null,
+    "dbp": null
+  },
+  "GSE27097": {
+    "age": {"column": "age at collection (months)", "divided_by": 12},
+    "sex": {"column": "gender", "map": {"Female": "female", "Male": "male"}},
+    "disease": {"note": "no disease outcome: study of pediatric age in 398 boys (GEO summary); 'cpea dx' is not explained, so not used"},
+    "smoking": null,
+    "ethnicity": {"column": "ethnicity", "map": {
+      "african-amer": "african",
+      "asian": "asian",
+      "more-than-one-race": "other",
+      "native-american": "other",
+      "native-hawaiian": "other",
+      "not-specified": null,
+      "other": "other",
+      "white": "european"
+    }, "note": "white -> european and native groups -> other are approximations"},
+    "tissue": {"column": "cell type", "map": {"leukocyte": "leukocytes", "lymphoblast": "cell line"},
+               "note": "lymphoblasts are cell lines, not blood: kept distinct so they can be excluded"},
+    "sbp": null,
+    "dbp": null
+  },
+  "GSE84727": {
+    "age": {"column": "age"},
+    "sex": {"column": "Sex", "map": {"F": "female", "M": "male"}},
+    "disease": {"column": "source", "map": {"case blood": "schizophrenia", "control blood": "control"},
+                "note": "414 schizophrenia cases and 433 controls (GEO overall design)"},
+    "smoking": null,
+    "ethnicity": null,
+    "tissue": {"column": "source", "map": {"case blood": "whole blood", "control blood": "whole blood"}},
+    "sbp": null,
+    "dbp": null
+  },
+  "GSE111629": {
+    "age": {"column": "age"},
+    "sex": {"column": "gender", "map": {"Female": "female", "Male": "male"}},
+    "disease": {"column": "disease state", "map": {
+      "PD-free control": "control",
+      "Parkinson's disease (PD)": "parkinson"
+    }},
+    "smoking": null,
+    "ethnicity": {"column": "ethnicity", "map": {"Caucasian": "european", "Hispanic": "hispanic"}},
+    "tissue": {"column": "tissue", "map": {"whole blood": "whole blood"},
+               "note": "not 'source': it holds the array barcodes"},
+    "sbp": null,
+    "dbp": null
+  },
+  "GSE157131": {
+    "age": {"column": "age(yrs)"},
+    "sex": {"column": "gender", "map": {"F": "female", "M": "male"}},
+    "disease": null,
+    "smoking": null,
+    "ethnicity": {"value": "african", "note": "all African American participants of the GENOA study (GEO title)"},
+    "tissue": {"column": "tissue", "map": {"peripheral blood leukocytes": "leukocytes"}},
+    "sbp": {"column": "systolic blood pressure (mmhg)"},
+    "dbp": {"column": "diastolic blood pressure (mmhg)"}
+  },
+  "GSE197674": {
+    "age": {"column": "age"},
+    "sex": {"column": "gender", "map": {"Female": "female", "Male": "male"}},
+    "disease": {"value": "cancer", "note": "all 2138 are childhood cancer survivors, SJLIFE1 (GEO overall design); treatment exposures are in meta_raw.csv"},
+    "smoking": null,
+    "ethnicity": null,
+    "tissue": {"column": "source", "map": {"peripheral blood mononuclear cells": "pbmc"}},
+    "sbp": null,
+    "dbp": null
+  }
+}
