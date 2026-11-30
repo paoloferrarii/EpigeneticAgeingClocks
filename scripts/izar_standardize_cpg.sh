@@ -7,6 +7,8 @@
 #SBATCH --time=04:00:00
 #SBATCH --output=%x-%j.out
 
+# Uso: sbatch scripts/izar_standardize_cpg.sh            -> tutti i GSE
+#      sbatch scripts/izar_standardize_cpg.sh GSE197674  -> solo i GSE indicati
 source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate epiclock
-python -u 01_data_download/standardize_cpg.py
+conda activate MLproject1
+python -u 01_data_download/standardize_cpg.py "$@"

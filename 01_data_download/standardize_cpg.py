@@ -5,10 +5,18 @@ standardize_cpg.py
 Legge le matrici grezze già scaricate (RAW_DIR/<GSE>/<GSE>_series_matrix.txt.gz),
 converte gli M-value in beta, elimina CpG e campioni sotto la soglia di presenza,
 imputa i valori mancanti e salva i pickle in OUT_DIR/<GSE>/methylation.pkl
-con {"meta": metadati grezzi dall'header, "CpG": matrice}.
+con {"meta": metadati grezzi dall'header, "CpG": matrice in float32}.
+
+Uso:
+    python standardize_cpg.py                             # tutti i GSE di GSE_LIST
+    python standardize_cpg.py GSE197674                   # solo i GSE indicati
+    python standardize_cpg.py GSE40279 --out-dir ~/test   # scrive in un'altra cartella (test)
 """
+import argparse
 import gzip
+import os
 import pickle
+import resource
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +37,7 @@ GSE_LIST = [
 ]
 
 PRESENCE_THRESHOLD = 0.9   # frazione minima di valori presenti per tenere una CpG o un campione
+DTYPE = np.float32         # metà memoria di float64; pyaging calcola comunque in float32
 
 
 # --------------------------------------------------------------------------
@@ -63,8 +72,15 @@ def load_metadata(path: Path) -> pd.DataFrame:
 
 
 def load_series_matrix(path: Path) -> pd.DataFrame:
-    """Legge la tabella CpG x campioni dal Series Matrix .gz (salta le righe '!' di header)."""
-    return pd.read_csv(path, sep="\t", comment="!", index_col=0, compression="gzip")
+    """Legge la tabella CpG x campioni dal Series Matrix .gz (salta le righe '!' di header).
+
+    I valori sono letti direttamente in DTYPE: leggere in float64 e convertire dopo
+    avrebbe comunque il picco di memoria del float64.
+    """
+    columns = pd.read_csv(path, sep="\t", comment="!", compression="gzip", nrows=0).columns
+    dtypes = {col: DTYPE for col in columns[1:]}     # tutte le colonne tranne ID_REF
+    return pd.read_csv(path, sep="\t", comment="!", index_col=0,
+                       compression="gzip", dtype=dtypes)
 
 
 def mvalue_to_beta(cpg: pd.DataFrame) -> pd.DataFrame:
@@ -82,21 +98,48 @@ def remove_below_threshold(cpg: pd.DataFrame, threshold: float) -> pd.DataFrame:
 
 def impute_median(cpg: pd.DataFrame) -> pd.DataFrame:
     """Sostituisce i valori mancanti con la mediana della stessa CpG su tutti i campioni."""
-    values = cpg.to_numpy(dtype=float, copy=True)
+    values = cpg.to_numpy(dtype=DTYPE, copy=True)
     missing = np.isnan(values)
     rows = missing.any(axis=1)                   # median only for CpGs with missing values
     if rows.any():
         sub = values[rows]
         medians = np.nanmedian(sub, axis=1)
         values[rows] = np.where(missing[rows], medians[:, None], sub)
-    return pd.DataFrame(values, index=cpg.index, columns=cpg.columns)
+    return pd.DataFrame(values, index=cpg.index, columns=cpg.columns, copy=False)
+
+
+def save_atomic(obj, path: Path) -> None:
+    """Salva il pickle su un file .tmp e lo rinomina solo a scrittura finita.
+
+    Se il job muore durante la scrittura (OOM, timeout, scancel) resta un .tmp
+    incompleto, ma il methylation.pkl precedente non viene toccato.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        pickle.dump(obj, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, path)
+
+
+def peak_memory_gb() -> float:
+    """Picco di memoria del processo finora (ru_maxrss è in kB su Linux)."""
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Standardizza le matrici CpG dei GSE.")
+    parser.add_argument("gse", nargs="*", default=GSE_LIST,
+                        help="GSE da elaborare (default: tutti quelli di GSE_LIST)")
+    parser.add_argument("--out-dir", type=Path, default=OUT_DIR,
+                        help="cartella di output (default: OUT_DIR)")
+    return parser.parse_args()
 
 
 # --------------------------------------------------------------------------
 # MAIN
 # --------------------------------------------------------------------------
 def main():
-    for gse in GSE_LIST:
+    args = parse_args()
+    for gse in args.gse:
         path = RAW_DIR / gse / SERIES_MATRIX_NAME.format(gse=gse)
         cpg = load_series_matrix(path)
         meta = load_metadata(path)
@@ -109,11 +152,11 @@ def main():
         cpg = impute_median(cpg)
         meta = meta[meta["ID"].isin(cpg.columns)]       # solo i campioni rimasti
 
-        out_path = OUT_DIR / gse / PICKLE_NAME
+        out_path = args.out_dir.expanduser() / gse / PICKLE_NAME
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "wb") as f:
-            pickle.dump({"meta": meta, "CpG": cpg}, f)
-        print(f"{gse}: {cpg.shape[0]} CpG x {cpg.shape[1]} campioni -> {out_path}")
+        save_atomic({"meta": meta, "CpG": cpg}, out_path)
+        print(f"{gse}: {cpg.shape[0]} CpG x {cpg.shape[1]} campioni -> {out_path} "
+              f"(picco memoria finora: {peak_memory_gb():.1f} GB)")
 
 
 if __name__ == "__main__":
