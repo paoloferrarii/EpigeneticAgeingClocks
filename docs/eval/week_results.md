@@ -1,7 +1,7 @@
-# Week results pack (missing-CpG primary)
+# Week results pack (missing CpG primary)
 
-Plan: `docs/superpowers/plans/2026-12-07-missing-cpg-clock-validation.md`  
-Code: `04_eval/run_eval.py` (single script) · Lit: `docs/eval/missing_cpg_lit_notes.md`
+Walkthrough: `main.ipynb`  
+Code: `04_eval/run_eval.py`, `04_eval/knn.py` · Lit: `docs/eval/missing_cpg_lit_notes.md`
 
 ## 1. Gold / sanity (implementation check)
 
@@ -12,35 +12,41 @@ Command: `python 04_eval/run_eval.py gold --gse GSE40279 --clocks hannum horvath
 | hannum | chronological age | 656 | 6.10 | 0.947 | +5.53 |
 | horvath2013 | chronological age | 656 | 4.77 | 0.918 | −2.34 |
 
-**Label:** chronological-age sanity on Hannum’s cohort (GSE40279), **not** author-calculator gold.  
+**Label:** chronological age sanity on Hannum’s cohort (GSE40279), **not** author calculator gold.  
+Paper cited comparison also in `main.ipynb` Story B (preprocessing gaps expected).  
 To upgrade: put `results/eval/gold/GSE40279_<clock>_author.csv` (`ID,author_age`) and re-run `gold`.
 
-## 2. Coverage (same features available?)
+## 2. Coverage
 
 File: `results/eval/coverage_clock_gse.csv`
 
-Highlights:
+- GSE40279 / GSE42861: hannum & horvath2013 **0% missing** (`ok`)
+- EPIC GSE157131: hannum ~8.7%, horvath2013 ~5.4% (`warn`)
 
-- 450K disease sets (GSE42861, GSE111629): core clocks mostly `ok` (0 missing).
-- EPIC GSE157131: Hannum/Horvath `warn` (missing CpGs); still often predicted if policy ≠ `fail`.
-- GSE40279 GrimAge2: `warn` (~7% missing) → `fail` refuses, other policies still score.
+## 3. Incomplete fills + cell imputer bootstrap (primary finding)
 
-## 3. Missingness policies (primary finding)
+Files: `incomplete_fill_summary.csv`, `bootstrap_imputer_GSE40279_mask0.05.csv`
 
-File: `results/eval/policy_compare_summary.csv`
+**Platform gaps (GSE157131):** all fills score 946 samples (unlike `fail`, which returns no age).
 
-- **`fail` vs continue:** on GSE157131, Hannum/Horvath/GrimAge2 **refuse** under `fail` but return ages under knn/median/drop — silent continuation is exactly the lit problem.
-- **knn = median = drop** on these matrices when scoring: **no cell-level NaNs left** after `standardize_cpg.py`. Cell-imputation debate must be run on raw/pre-impute betas later; feature-absence is the claim we can nail now.
+| Clock | packaged MAE | zero MAE | donor MAE |
+|-------|--------------|----------|-----------|
+| hannum | ~3.83 | **~14.5** | ~3.55 |
+| horvath2013 | ~4.48 | ~5.63 | ~4.91 |
+
+Zero fill wrecks Hannum. Packaged and donor stay usable; correlations barely change across fills (bias/MAE move).
+
+**Cell imputers (GSE40279, 5% random mask):** knn slightly better than median (ΔMAE ~−0.07 to −0.12 y; CI below 0). Untouched GEO matrices have 0 cell NaNs, so this mask is required for that contrast.
 
 ## 4. Trust without author gold
 
-We trust a prediction when: coverage `ok`/`warn`, policy named, and sanity on a reference GSE looks sane.  
-We **do not claim** a clock×GSE when coverage is `do_not_claim` or when `fail` would refuse and we have no justification to continue.
+Trust a prediction when: coverage `ok` (or labeled incomplete fill), policy named, and reference sanity looks sane.  
+Do not claim when coverage is `do_not_claim`.
 
 ## 5. Disease (secondary): RA on GSE42861
 
 Command: `python 04_eval/run_eval.py disease --gse GSE42861 --clocks horvath2013 hannum dnamphenoage --policy knn`  
-Model: AgeAccel ~ disease + age (disease: RA=1, control=0).
+Model: AgeAccel ~ disease + age (RA=1, control=0).
 
 | Clock | n | beta_dis (AgeAccel) | policy |
 |-------|---|---------------------|--------|
@@ -48,10 +54,10 @@ Model: AgeAccel ~ disease + age (disease: RA=1, control=0).
 | hannum | 689 | +0.35 | knn |
 | horvath2013 | 689 | −1.35 | knn |
 
-**Disclaimer:** cross-sectional association only — not GrimAge/PhenoAge mortality validation.
+Cross sectional association only. Prefer re-running under coverage `ok` + disclosed policy.
 
 ## 6. Non-claims
 
-- No FHS/WHI mortality replication.
-- No author-calculator gold until CSV deposited.
-- No claim that knn≠median on current standardized pickles (NaNs already filled upstream).
+- No FHS/WHI mortality replication
+- No author calculator gold until CSV deposited
+- No claim that deposited GEO betas still have cell NaNs (they do not for the GSEs we checked)

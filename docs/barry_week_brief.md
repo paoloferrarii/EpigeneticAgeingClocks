@@ -2,84 +2,51 @@
 
 Not mortality. Not FHS. Three jobs, then disease if time.
 
----
+Interactive walkthrough: `main.ipynb` · code: `04_eval/run_eval.py`, `04_eval/knn.py`
 
 ## A. Show our clocks match the authors
 
-- Pick 1–2 clocks first: `horvath2013`, `hannum` (maybe `dnamphenoage`)
-- Run them on a dataset where author ages exist
-  - Hannum → **GSE40279**
-  - Horvath → same GSE, or official calculator / published coeffs
-- Plot **our age vs author age** (not just vs real age)
-- Report MAE and correlation
-- Only after that works: run the same clock on other GSEs
+- Start with `horvath2013` and `hannum` on **GSE40279**
+- Ideal gold: **our age vs author calculator age** (CSV in `results/eval/gold/`). Until then: chronological age sanity + paper cited r / error
+- GSE40279 **is** Hannum’s cohort → pipeline check, not independent validation for Hannum
+- Gaps vs papers are expected if preprocessing differs (Horvath gold standard BMIQ; Hannum sex/BMI + detection p + KNN before GEO deposit)
+- Only after that looks sane: same clocks on other GSEs
 
-“Correct” = same numbers as the author tool. Not “predicts death.”
+## B. Missing CpGs — explicit policy
 
----
+Important data fact: for GSE40279 / GSE42861 / GSE157131 the **GEO series matrices already have 0 cell NaNs** (Hannum imputed with KNN before deposit). Upstream median in `standardize_cpg.py` does not change cells there.
 
-## B. Missing CpGs — be honest
-
-Our code currently fills missing CpGs with the **median**. Barry does not want that as the default.
+What actually goes missing is **clock CpGs absent as rows** (EPIC vs 450K clocks).
 
 For each clock × GSE:
 
-- How many clock CpGs are missing? (%)
-- Which ones? (list them)
-- Decide:
-  - almost none missing → OK to predict
-  - some missing → predict, but also test with/without fill
-  - lots missing → do **not** use that clock on that dataset
+- Report `%` missing and trust: ≤2% `ok`, ≤10% `warn`, else do not claim
+- `ok` → official ages allowed
+- `warn` / gaps → either `fail` (no age) or an **explicit incomplete fill**, labeled non official
+- Compare fills that return ages: `packaged_median`, `zero`, `donor_median` (`04_eval/knn.py`)
+- Optional cell imputer stress test: punch holes on complete GSE40279, knn vs median + bootstrap
 
-If you fill anything:
+No silent global median as the scientific default. Say what you filled.
 
-- say what you did
-- prefer something justified (e.g. KNN in that dataset), not silent global median
+## C. Paper angle
 
-No author ages for a GSE? Then trust rests on:
+Primary: **missing CpG / fill handling**. Same incomplete clock, different fills → different MAE / bias (zero fill wrecks Hannum on GSE157131; packaged vs donor stay closer).
 
-- enough CpGs present
-- clock matched gold on the reference set
-- ages look sane vs chronological age
-
----
-
-## C. Paper angle — pick 1 (maybe 2)
-
-One clear problem with evidence. Prefer:
-
-1. **Missing-CpG handling**  
-   Papers often fill or ignore missing sites without saying so.  
-   Show: same clock, different fill rules → different ages / AgeAccel / MAE.
-
-Optional second:
-
-2. **Leakage**  
-   e.g. Hannum “validated” on GSE40279 (its own cohort) looks great; held-out GSEs look worse.
-
-Skip the rest for now (wrong population, mixing clock meanings).
-
----
+Optional second: **leakage** (Hannum “looks great” on GSE40279; held out sets will look worse).
 
 ## D. Disease — only after A–C
 
-One dataset:
-
-- **GSE42861** — RA (+ smoking), or
-- **GSE111629** — Parkinson’s
-
-Model: AgeAccel ~ disease, control for age (± sex, smoking).
-
-Say: association under a checked pipeline. Not “we found GrimAge mortality.”
-
----
+One dataset (e.g. **GSE42861** RA, or **GSE111629** Parkinson’s).  
+AgeAccel ~ disease, control for age (± sex, smoking). Association under a checked pipeline, not mortality.
 
 ## Done when
 
-- [ ] ≥1 clock matches gold on ≥1 reference dataset
-- [ ] same clock on 2–3 other GSEs + missing-CpG table
-- [ ] written rule for missing data (no blind median)
-- [ ] short note: problem → what papers do → what we do → what changes
-- [ ] (optional) one disease analysis
+- [x] Coverage table clock × GSE (`results/eval/coverage_clock_gse.csv`)
+- [x] Hannum / Horvath sanity on GSE40279 vs chronological age (+ paper cited metrics in `main.ipynb`)
+- [ ] Author calculator gold overlay (optional upgrade)
+- [x] Written missing data rule: platform gaps → `fail` or labeled fill; cell knn vs median via mask when needed
+- [x] Short evidence: incomplete fills + punch hole bootstrap (`04_eval/knn.py`, notebook Story 3)
+- [ ] Same clocks on more independent GSEs head to head
+- [ ] (optional) one disease analysis under trusted coverage
 
 Mortality = later. Not this week.

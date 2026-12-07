@@ -1,4 +1,4 @@
-# Clock eval (missing-CpG focus)
+# Clock eval (missing CpG and policy focus)
 
 **All data lives on SCITAS** (not in this git tree):
 
@@ -39,11 +39,25 @@ python 04_eval/run_eval.py disease --gse GSE42861
 
 `run_eval.py` hardcodes `DATA` to that `data/` folder. Outputs go to `results/eval/` under the repo you launch from (prefer the shared project path above).
 
-## Trust & policies
+## Trust and policies
 
 - **Trust** (frac of clock CpGs absent from the matrix): ≤2% `ok` · ≤10% `warn` · else `do_not_claim`
 - **Policies:** `fail` · `drop_samples` · `knn` · `median_baseline` (critique only)
 
-`02_standardized` pickles currently have **0 cell-level NaNs** (median already applied upstream). Policy differences matter when clock CpGs are **missing from the platform** (`fail` vs still predict), not as knn≠median on these pickles.
+### What the data support
+
+Checked on SCITAS for GSE40279, GSE42861, GSE157131: RAW GEO series matrices and `02_standardized` pickles both have **0 cell NaNs** (Hannum deposited GSE40279 after KNN fill).
+
+The evaluation claim on these matrices is therefore about **clock CpGs missing as rows**: `fail` (no age) or labeled incomplete fills (`packaged_median` / `zero` / `donor_median`), not about filling empty beta cells. Punch holes on a complete GSE in `knn.py` to stress test knn vs median as cell imputers.
 
 Notes: `docs/eval/week_results.md`, `docs/eval/missing_cpg_lit_notes.md`.
+
+## Incomplete fills + cell imputer bootstrap (`knn.py`)
+
+```bash
+python 04_eval/knn.py --gse GSE157131 --clocks hannum horvath2013 \
+  --complete-gse GSE40279 --donor-gse GSE40279 --mask-frac 0.05 --n-boot 500
+```
+
+- **Platform gaps (EPIC `warn`):** compare fills that still return ages: `packaged_median`, `zero`, `donor_median` (incomplete, not official). Bootstrap MAE/r and Δ vs packaged.
+- **Cell imputers:** on complete GSE40279, mask `mask-frac` of clock cells, knn vs median, bootstrap CIs.

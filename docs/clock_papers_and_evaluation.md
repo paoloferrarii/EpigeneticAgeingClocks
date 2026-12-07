@@ -14,10 +14,16 @@ reproduce the primary mortality / longitudinal healthspan endpoints used in
 PhenoAge, GrimAge, GrimAge2, and DunedinPACE papers, because those require
 follow-up cohorts (FHS, WHI, Dunedin organ panels, etc.) that we do not have.
 
-**This week’s primary paper angle (missing CpGs):** see
-`docs/eval/missing_cpg_lit_notes.md`, `docs/eval/week_results.md`, and
-`04_eval/run_eval.py`.
+**This week’s primary paper angle (missing CpGs):** platform gaps and
+explicit fills, not silent scoring. Walkthrough: `main.ipynb`. Notes:
+`docs/eval/missing_cpg_lit_notes.md`, `docs/eval/week_results.md`. Code:
+`04_eval/run_eval.py` (coverage / gold / disease), `04_eval/knn.py`
+(incomplete fills + knn vs median after random cell masks).
 
+**Data fact for deposited GEO betas:** GSE40279 / GSE42861 / GSE157131
+series matrices have **0 cell NaNs** (Hannum filled remaining missings with
+KNN before deposit). Real eval contrast here is **clock CpGs missing as
+rows** (e.g. EPIC GSE157131 vs 450K clocks).
 ---
 
 ## 1. Clocks in this project
@@ -84,8 +90,8 @@ DOIs and citations below match pyaging’s `all_clock_metadata.pt` in
 - **DOI.** https://doi.org/10.1186/gb-2013-14-10-r115
 - **PubMed.** https://pubmed.ncbi.nlm.nih.gov/24138928/
 - **Predicts.** Chronological age (years), pan-tissue (353 CpGs).
-- **Original evaluation.** Trained/validated on ~8,000 samples from 82 Illumina datasets spanning 51 healthy tissues/cell types; also applied to ~6,000 cancer samples (age acceleration).
-- **Our data.** Blood GEO sets are suitable for age accuracy, but **GSE40279 and GSE42861 overlap Horvath train/test** — treat them as contaminated for independent MAE. Prefer GSE84727, GSE111629, GSE157131, GSE197674, and (once standardized) GSE87571 / GSE55763.
+- **Original evaluation.** Trained/validated on ~8,000 samples from 82 Illumina datasets spanning 51 healthy tissues/cell types; also applied to ~6,000 cancer samples (age acceleration). Preprocessing used Illumina betas and an adapted **gold standard BMIQ** so arrays match training (also the default “Normalize Data” path in the DNAm Age calculator).
+- **Our data.** Blood GEO sets are suitable for age accuracy, but **GSE40279 and GSE42861 overlap Horvath train/test** — treat them as contaminated for independent MAE. Prefer GSE84727, GSE111629, GSE157131, GSE197674, and (once standardized) GSE87571 / GSE55763. Our pipeline scores GEO betas via pyaging without Horvath’s BMIQ calibration, so small gaps vs paper blood figures are expected.
 
 #### `hannum` — Hannum blood clock (2013)
 
@@ -93,8 +99,8 @@ DOIs and citations below match pyaging’s `all_clock_metadata.pt` in
 - **DOI.** https://doi.org/10.1016/j.molcel.2012.10.016
 - **PubMed.** https://pubmed.ncbi.nlm.nih.gov/23177740/
 - **Predicts.** Chronological age / methylomic aging rate in whole blood (71 CpGs).
-- **Original evaluation.** Whole blood from **656 individuals aged 19–101** (Illumina 450K); sex and genetic effects; some extension to other tissues/tumors. That cohort is **GSE40279**.
-- **Our data.** **GSE40279 = same cohort → not independent for Hannum.** Use other adult blood GSEs for real validation.
+- **Original evaluation.** Whole blood from **656 individuals aged 19–101** (Illumina 450K); elastic net with methylation plus clinical covariates (gender, BMI); sex and genetic effects; some extension to other tissues/tumors. That cohort is **GSE40279**. QC set detection *p* > 0.01 to missing, dropped high missing samples/markers, then **KNN imputed** remaining cells before deposit.
+- **Our data.** **GSE40279 = same cohort → not independent for Hannum.** Use other adult blood GSEs for real validation. pyaging Hannum is CpG only (no sex/BMI in the scorer), so chronological MAE on GSE40279 is a pipeline check, not a reproduction of the paper’s full model.
 
 #### `skinandblood` — Horvath Skin & Blood clock (2018)
 
