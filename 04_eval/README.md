@@ -30,7 +30,7 @@ cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 # or: cd /path/to/your/clone of EpigeneticAgeingClocks
 conda activate MLproject1
 export HF_HUB_CACHE=/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data/clocks
-unset HF_HUB_OFFLINE
+export HF_HUB_OFFLINE=1
 
 python 04_eval/run_eval.py coverage
 python 04_eval/run_eval.py gold --gse GSE40279 --clocks hannum horvath2013
