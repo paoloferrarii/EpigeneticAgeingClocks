@@ -37,7 +37,7 @@ Optional second: **leakage** (Hannum “looks great” on GSE40279; held out set
 ## D. Disease — only after A–C
 
 One dataset (e.g. **GSE42861** RA, or **GSE111629** Parkinson’s).  
-AgeAccel ~ disease, control for age (± sex, smoking). Association under a checked pipeline, not mortality.
+AgeAccel ~ disease, control for age (± sex, smoking). **Exploratory association only** under a checked pipeline: no cell-composition or smoking adjustment yet, not causal, and **not** mortality validation.
 
 ## Done when
 

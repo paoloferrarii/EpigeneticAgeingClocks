@@ -20,8 +20,8 @@ Tools: `04_eval/run_eval.py`, `04_eval/knn.py` · walkthrough: `main.ipynb` · o
 | GSE157131 hannum ~8.7% / horvath ~5.4% missing | `warn`; incomplete fills score n=946 |
 | Zero fill on GSE157131 hannum | MAE ~14 y (bias dominates); r barely moves |
 | Packaged vs donor median | Both sane; small MAE deltas (donor a bit better for Hannum) |
-| GSE40279 5% random cell mask | knn MAE slightly below median; ΔMAE CI below 0 |
-| GSE40279 / GSE42861 hannum & horvath | 0% feature missing (`ok`) |
+| GSE40279 multi-run cell mask grid | Prefer seeds × mask fracs; do not overclaim from one 5% seed |
+| GSE40279 / GSE42861 hannum & horvath | 0% feature missing (`ok`); Hannum n_cpgs=71 incl. ch.* |
 
 ## What we recommend
 
