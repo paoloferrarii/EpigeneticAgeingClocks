@@ -13,8 +13,8 @@ Command: `python 04_eval/run_eval.py gold --gse GSE40279 --clocks hannum horvath
 | horvath2013 | chronological age | 656 | 4.77 | 0.918 | −2.34 | unchanged |
 
 **Label:** chronological age sanity on Hannum’s cohort (GSE40279), **not** author calculator gold.  
-Paper cited comparison also in `main.ipynb` Story B. Hannum 2013 reports an “error of 3.9 y” on the primary cohort (commonly read as average absolute error / MAE); Horvath blood figure uses median |err|. **Plot those metrics in separate panels** - do not mix MAE and median |err| on one axis.  
-Hannum MAE ~5.51 vs paper 3.9 is an **expected gap under our setup** (pyaging CpG-only vs paper sex/BMI; chrono age not author calculator; same cohort => not independent validation), not a broken scorer.  
+Paper cited comparison also in `main.ipynb` Story B. Hannum 2013 Figure 2B/C labels the “error of 3.9 / 4.9 y” as **RMSE** (3.88 / 4.89 on the plots); Horvath blood figure uses median |err|. **Plot those metrics in separate panels** - do not mix RMSE and median |err| on one axis.  
+Hannum RMSE vs paper 3.9 is an **expected gap under our setup** (pyaging CpG-only vs paper sex/BMI; chrono age not author calculator; same cohort => not independent validation), not a broken scorer.  
 To upgrade: put shared `results/eval/gold/GSE40279_<clock>_author.csv` (`ID,author_age`) and re-run `gold`.
 
 ## 2. Coverage
