@@ -13,10 +13,33 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT)]
 
-DATA = Path("/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data")
+SHARED = Path("/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry")
+DATA = SHARED / "data"
 FEAT = DATA / "clocks" / "clock_features.csv"
 STD = DATA / "02_standardized"
-OUT = ROOT / "results" / "eval"
+# Prefer shared project results so notebook / CLI / teammates see the same CSVs.
+OUT = SHARED / "results" / "eval"
+
+# Metadata columns passed to pyaging separately; never treat as methylation probes.
+_META_FEATURES = {"age", "female", "sex", "gender", "bmi"}
+
+
+def clock_probe_features(clock: str | None = None, feat: pd.DataFrame | None = None) -> list[str]:
+    """All methylation probe IDs for a clock (cg* and Illumina ch.*), from clock_features.csv.
+
+    Does not filter to cg* only: Hannum includes ch.2.30415474F and ch.13.39564907R.
+    Non-methylation covariates (age/sex/BMI) are excluded if present in the table.
+    """
+    table = feat if feat is not None else pd.read_csv(FEAT)
+    if clock is not None:
+        table = table.loc[table["clock"] == clock]
+    out = []
+    for x in table["feature"].astype(str):
+        key = x.strip()
+        if not key or key.lower() in _META_FEATURES:
+            continue
+        out.append(key)
+    return out
 
 OK, WARN = 0.02, 0.10
 CLOCKS_DEFAULT = ["horvath2013", "hannum", "dnamphenoage", "grimage2", "dunedinpace"]
@@ -46,7 +69,8 @@ def coverage(gses: list[str], clocks: list[str]) -> pd.DataFrame:
     for gse in gses:
         present = set(load_mat(gse)[0].index.astype(str))
         for clock, sub in feat.groupby("clock"):
-            cgs = [x for x in sub["feature"].astype(str) if x.startswith("cg")]
+            # All clock probes (cg* + Illumina ch.*); exclude metadata if listed.
+            cgs = clock_probe_features(clock, feat=sub)
             miss = [x for x in cgs if x not in present]
             frac = len(miss) / len(cgs) if cgs else 1.0
             rows.append({
@@ -81,7 +105,7 @@ def predict(gse: str, clocks: list[str], policy: str) -> pd.DataFrame:
     preds = meta[["age"]].copy()
     preds["policy"], preds["gse"] = policy, gse
     for clock in clocks:
-        cgs = [x for x in feat.loc[feat["clock"] == clock, "feature"].astype(str) if x.startswith("cg")]
+        cgs = clock_probe_features(clock, feat=feat)
         X, err = _prepare(cpg, meta, cgs, policy)
         if err is not None:
             preds[clock] = np.nan
@@ -140,7 +164,12 @@ def main() -> None:
     p.add_argument("cmd", choices=["coverage", "gold", "policies", "disease"])
     p.add_argument("--gse", nargs="+", default=["GSE40279", "GSE42861", "GSE157131"])
     p.add_argument("--clocks", nargs="+", default=CLOCKS_DEFAULT)
-    p.add_argument("--policy", default="knn")
+    p.add_argument(
+        "--policy", default="knn",
+        help="fail|drop_samples|knn|median_baseline. Note: policy name 'knn' on "
+             "feature-absent EPIC still uses pyaging packaged medians for missing "
+             "rows (cell imputer only fills NaN cells among present features).",
+    )
     p.add_argument("--max-samples", type=int, default=0, help="optional subsample for dry runs")
     args = p.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
