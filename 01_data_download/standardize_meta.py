@@ -73,7 +73,8 @@ STANDARD_VALUES = {
     "sex":       ["male", "female"],
     "disease":   ["control", "schizophrenia", "bipolar disorder", "rheumatoid arthritis",
                   "parkinson", "cancer", "hypertension", "other"],
-    "smoking":   ["never", "former", "current", "occasional"],
+    "smoking":   ["never", "former", "current", "occasional",
+                  "ever"],   # ever = smoker, current vs former not given
     "ethnicity": ["european", "african", "asian", "hispanic", "other"],
     "tissue":    ["whole blood", "pbmc", "leukocytes", "cell line", "other"],
 }
