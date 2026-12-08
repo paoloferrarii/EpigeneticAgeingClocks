@@ -124,7 +124,10 @@ def compare(a: pd.Series, b: pd.Series) -> dict:
     d = pd.concat([a.rename("a"), b.rename("b")], axis=1).dropna()
     err = d["a"] - d["b"]
     return {
-        "n": len(d), "mae": float(err.abs().mean()), "r": float(d["a"].corr(d["b"])),
+        "n": len(d),
+        "mae": float(err.abs().mean()),
+        "rmse": float(np.sqrt((err ** 2).mean())),
+        "r": float(d["a"].corr(d["b"])),
         "bias": float(err.mean()),
     }
 

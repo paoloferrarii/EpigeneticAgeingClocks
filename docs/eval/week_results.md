@@ -7,14 +7,14 @@ Code: `04_eval/run_eval.py`, `04_eval/knn.py` · Lit: `docs/eval/missing_cpg_lit
 
 Command: `python 04_eval/run_eval.py gold --gse GSE40279 --clocks hannum horvath2013`
 
-| Clock | Reference | n | MAE | r | bias | notes |
-|-------|-----------|---|-----|---|------|-------|
-| hannum | chronological age | 656 | **5.51** | 0.946 | **+4.75** | after including 2 `ch.*` (was MAE 6.10 / bias +5.53 on 69 cg only) |
-| horvath2013 | chronological age | 656 | 4.77 | 0.918 | −2.34 | unchanged |
+| Clock | Reference | n | MAE | RMSE | r | bias | notes |
+|-------|-----------|---|-----|------|---|------|-------|
+| hannum | chronological age | 656 | **5.51** | **6.78** | 0.946 | **+4.75** | after including 2 `ch.*` (was MAE 6.10 / bias +5.53 on 69 cg only) |
+| horvath2013 | chronological age | 656 | 4.77 | 6.33 | 0.918 | -2.34 | unchanged |
 
 **Label:** chronological age sanity on Hannum’s cohort (GSE40279), **not** author calculator gold.  
-Paper cited comparison also in `main.ipynb` Story B. Hannum 2013 Figure 2B/C labels the “error of 3.9 / 4.9 y” as **RMSE** (3.88 / 4.89 on the plots); Horvath blood figure uses median |err|. **Plot those metrics in separate panels** - do not mix RMSE and median |err| on one axis.  
-Hannum RMSE vs paper 3.9 is an **expected gap under our setup** (pyaging CpG-only vs paper sex/BMI; chrono age not author calculator; same cohort => not independent validation), not a broken scorer.  
+Paper cited comparison also in `main.ipynb` Story B. Hannum 2013 Figure 2B labels primary-cohort RMSE as **3.88 y** (text rounds to 3.9); Horvath blood figure uses median |err|. **Plot those metrics in separate panels** - do not mix RMSE and median |err| on one axis.  
+Hannum RMSE 6.78 vs paper 3.88 is an **expected gap under our setup** (pyaging CpG-only vs paper sex/BMI; chrono age not author calculator; same cohort => not independent validation), not a broken scorer.  
 To upgrade: put shared `results/eval/gold/GSE40279_<clock>_author.csv` (`ID,author_age`) and re-run `gold`.
 
 ## 2. Coverage
