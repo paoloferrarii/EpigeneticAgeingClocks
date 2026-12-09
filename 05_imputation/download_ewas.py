@@ -12,7 +12,8 @@ plus the matching sample_<name>_methylation_v1.zip (sample information, a few hu
 The server gives ~70-90 KB/s per connection, so each file is downloaded in byte ranges
 (chunks) over many parallel connections (curl). Chunks are kept in <out>/parts/ until the
 file is complete, so the script can be stopped and restarted: finished chunks are skipped,
-partial chunks continue where they stopped. A finished file is checked (size, zip directory)
+partial chunks continue where they stopped. A chunk that keeps failing over FTP (the server
+sometimes never answers a resume request at some offsets) is tried over HTTPS. A finished file is checked (size, zip directory)
 and its chunks are deleted. The zips are not extracted (build step reads them directly).
 
 Usage:
@@ -37,7 +38,9 @@ from config import EWAS_DIR  # noqa: E402
 BASE = "ftp://download.big.ac.cn/ewas/datahub/download/"
 BUNDLES = ["disease", "age", "blood", "ancestry_category"]
 CHUNK = 64 * 2**20          # bytes per range request
-RETRIES = 20
+RETRIES = 20                # for the size request
+FTP_TRIES = 3               # failed FTP attempts on a chunk before one HTTPS attempt
+MAX_WAIT = 300              # max seconds between attempts on a chunk
 
 
 def parse_args():
@@ -58,27 +61,65 @@ def remote_size(url: str) -> int:
     raise RuntimeError(f"cannot get the size of {url}")
 
 
-def fetch_chunk(url: str, part: Path, start: int, end: int) -> int:
-    """Download bytes [start, end] into part (appending to what is already there)."""
-    length = end - start + 1
-    for attempt in range(RETRIES):
-        have = part.stat().st_size if part.exists() else 0
-        if have == length:
-            return length
-        if have > length:                       # corrupted part: start again
-            part.unlink()
-            have = 0
-        with open(part, "ab") as f:
-            subprocess.run(["curl", "-s", "--max-time", "3600",
+def curl_error(r: subprocess.CompletedProcess) -> str:
+    lines = r.stderr.decode(errors="replace").strip().splitlines()
+    return f"curl exit {r.returncode}: {lines[-1] if lines else ''}"
+
+
+def fetch_ftp(url: str, part: Path, start: int, end: int, length: int) -> str | None:
+    """FTP range request, appending to what part already holds. Returns an error or None."""
+    have = part.stat().st_size if part.exists() else 0
+    if have > length:                           # corrupted part: start again
+        part.unlink()
+        have = 0
+    with open(part, "ab") as f:
+        r = subprocess.run(["curl", "-sS", "--max-time", "3600",
                             "--speed-limit", "1000", "--speed-time", "120",   # stalled -> retry
-                            "-r", f"{start + have}-{end}", url], stdout=f)
-        if part.stat().st_size >= length:
-            if part.stat().st_size > length:    # server ignored the range end: trim
-                with open(part, "r+b") as f:
-                    f.truncate(length)
+                            "-r", f"{start + have}-{end}", url], stdout=f, stderr=subprocess.PIPE)
+    size = part.stat().st_size
+    if size > length:                           # server ignored the range end: trim
+        with open(part, "r+b") as f:
+            f.truncate(length)
+    return None if part.stat().st_size == length else curl_error(r)
+
+
+def fetch_https(url: str, part: Path, start: int, end: int, length: int) -> str | None:
+    """Whole chunk over HTTPS (self-signed certificate: -k, redirect: -L) into a temporary
+    file; it replaces part only if it has exactly the chunk length (not an HTML error page)."""
+    tmp = part.with_suffix(".https")
+    tmp.unlink(missing_ok=True)
+    r = subprocess.run(["curl", "-k", "-L", "-sS", "--max-time", "3600",
+                        "--speed-limit", "1000", "--speed-time", "120",
+                        "-r", f"{start}-{end}", "-o", str(tmp), url.replace("ftp://", "https://", 1)],
+                       stderr=subprocess.PIPE)
+    size = tmp.stat().st_size if tmp.exists() else 0
+    if size == length:
+        tmp.replace(part)
+        return None
+    tmp.unlink(missing_ok=True)
+    return f"{curl_error(r)}, got {size} bytes"
+
+
+def fetch_chunk(url: str, part: Path, start: int, end: int) -> int:
+    """Download bytes [start, end] into part. The FTP server sometimes never answers a resume
+    request (REST) at some offsets: after FTP_TRIES failed FTP attempts the chunk is tried
+    over HTTPS. Never gives up: retries with a growing wait (max MAX_WAIT seconds)."""
+    length = end - start + 1
+    attempt = 0
+    while True:
+        if part.exists() and part.stat().st_size == length:
             return length
-        time.sleep(min(60, 2 * (attempt + 1)))
-    raise RuntimeError(f"chunk {part.name} failed after {RETRIES} attempts")
+        attempt += 1
+        if attempt % (FTP_TRIES + 1) == 0:
+            how, err = "https", fetch_https(url, part, start, end, length)
+        else:
+            how, err = "ftp", fetch_ftp(url, part, start, end, length)
+        if err is None:
+            return length
+        wait = min(MAX_WAIT, 10 * attempt)
+        print(f"    chunk {part.name} attempt {attempt} ({how}) failed: {err}; retry in {wait}s",
+              flush=True)
+        time.sleep(wait)
 
 
 def download(name: str, out: Path, workers: int):
