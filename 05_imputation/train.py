@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import EWAS_BLOOD, MODEL, RUNS_DIR, SEED, TRAIN, TRAIN_MASKS  # noqa: E402
 from data import input_set, load_ewas_data  # noqa: E402
 from masks import train_hidden  # noqa: E402
-from model import CpGImputer, meta_to_torch, save_checkpoint  # noqa: E402
+from model import CpGImputer, meta_to_torch, save_checkpoint, two_layouts  # noqa: E402
 
 N_VAL = 64   # validation samples scored at each evaluation
 
@@ -135,8 +135,9 @@ def main():
                        **{k: cfg[k] for k in MODEL}).to(dev)
     n_par = sum(p.numel() for p in model.parameters())
     train_rows, val_rows = data.rows("train"), data.rows("val")[:N_VAL]
+    n_groups = two_layouts(model.chrom[model.in_mask], cfg["group_size"])[0]["grp"].shape[0]
     print(f"device {dev} | input set {args.input_set}: {model.n_in} CpGs "
-          f"({model.grp_a.shape[0]} groups) | universe {len(data.cpg)} | params {n_par:,} | "
+          f"({n_groups} groups) | universe {len(data.cpg)} | params {n_par:,} | "
           f"train {len(train_rows)} val {len(val_rows)}")
 
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"])
