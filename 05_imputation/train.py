@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Train the CpG imputer (architecture B, MAE style, model.py) on the train split.
+"""Train the CpG imputer (architecture B, MAE style, model.py) on the train split of the EWAS
+blood data (data.load_ewas_data: build_ewas.py + make_split.py).
 
 Each step: B random train samples and ONE random hidden mask shared by the batch (EPIC gap /
-27K gap / random fraction, masks.train_hidden). The visible CpGs (input set minus hidden) go
+27K gap / random fraction, masks.train_hidden); the hidden masks are used only with input set
+"all": with a subset (e.g. top50k) the whole subset is always visible. The visible CpGs (input set minus hidden) go
 into the encoder; the decoder predicts every CpG of the universe. Loss: MSE on z-scores over
 the CpGs that are measured and were not visible (hidden ones and those outside the input set).
 Metadata fields are hidden at random (meta_drop), so one model works with and without metadata.
@@ -31,8 +33,8 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import MODEL, RUNS_DIR, SEED, TRAIN, TRAIN_MASKS, WORK_DIR  # noqa: E402
-from data import input_set, load_data  # noqa: E402
+from config import EWAS_BLOOD, MODEL, RUNS_DIR, SEED, TRAIN, TRAIN_MASKS  # noqa: E402
+from data import input_set, load_ewas_data  # noqa: E402
 from masks import train_hidden  # noqa: E402
 from model import CpGImputer, meta_to_torch, save_checkpoint  # noqa: E402
 
@@ -43,7 +45,7 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", required=True, help="run name (folder in RUNS_DIR)")
     p.add_argument("--input-set", default="all")
-    p.add_argument("--work-dir", type=Path, default=WORK_DIR)
+    p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
     p.add_argument("--bench", action="store_true", help="20 steps, print time and memory, exit")
     p.add_argument("--no-checkpointing", action="store_true")
     for k, v in {**MODEL, **TRAIN, **TRAIN_MASKS}.items():
@@ -61,8 +63,9 @@ def lr_at(step, cfg):
 class Batcher:
     """Turns sample rows into (visible z-scores, visible indices, meta, targets, loss mask)."""
 
-    def __init__(self, data, model, cfg, device):
+    def __init__(self, data, model, cfg, device, use_masks=True):
         self.data, self.cfg, self.dev, self.model = data, cfg, device, model
+        self.use_masks = use_masks       # False: the encoder always sees the whole input set
         self.mean = torch.as_tensor(data.mean, device=device)
         self.sdz = torch.as_tensor(data.sdz, device=device)
         self.on_epic = torch.as_tensor(data.cpg["on_epic"].to_numpy(bool), device=device)
@@ -72,8 +75,11 @@ class Batcher:
         cfg = self.cfg
         x = torch.as_tensor(self.data.X[rows].astype(np.float32), device=self.dev)
         z = (x - self.mean) / self.sdz                               # NaN = not measured
-        masks = {k: cfg[k] for k in TRAIN_MASKS}
-        hidden = train_hidden(1, self.on_epic, self.on_27k, masks, generator)[0]
+        if self.use_masks:
+            masks = {k: cfg[k] for k in TRAIN_MASKS}
+            hidden = train_hidden(1, self.on_epic, self.on_27k, masks, generator)[0]
+        else:
+            hidden = torch.zeros_like(self.on_epic)
         vis_idx = self.model.visible_idx(hidden)
         z_vis = z[:, vis_idx]
         visible = torch.zeros_like(hidden)
@@ -85,10 +91,9 @@ class Batcher:
         meta = meta_to_torch(self.data.meta(rows), self.dev)
         drop = cfg["meta_drop"] if meta_drop is None else meta_drop
         if drop > 0:
-            r = torch.rand(3, b, device=self.dev, generator=generator)
-            meta["age"] = meta["age"].masked_fill(r[0] < drop, math.nan)
-            meta["sex"] = meta["sex"].masked_fill(r[1] < drop, 0)
-            meta["smoking"] = meta["smoking"].masked_fill(r[2] < drop, 0)
+            r = torch.rand(len(meta), b, device=self.dev, generator=generator)
+            for i, k in enumerate(sorted(meta)):          # each field hidden independently
+                meta[k] = meta[k].masked_fill(r[i] < drop, math.nan if k == "age" else 0)
         return z_vis, vis_idx, meta, target, loss_mask
 
 
@@ -123,10 +128,10 @@ def main():
     run_dir = RUNS_DIR / args.run
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    data = load_data(args.work_dir, splits=["train", "val"])
+    data = load_ewas_data(args.data_dir, splits=["train", "val"])
     in_mask = input_set(data.cpg, args.input_set)
     model = CpGImputer(data.cpg, in_mask, data.mean, data.sdz,
-                       grad_checkpoint=not args.no_checkpointing,
+                       grad_checkpoint=not args.no_checkpointing, n_cat=data.n_cat,
                        **{k: cfg[k] for k in MODEL}).to(dev)
     n_par = sum(p.numel() for p in model.parameters())
     train_rows, val_rows = data.rows("train"), data.rows("val")[:N_VAL]
@@ -146,9 +151,13 @@ def main():
         step, best = ck["step"], ck["best"]
         print(f"resumed from step {step}")
     (run_dir / "config.json").write_text(json.dumps(
-        {"input_set": args.input_set, "n_in": model.n_in, **cfg}, indent=2))
+        {"input_set": args.input_set, "n_in": model.n_in, "hidden_masks": args.input_set == "all",
+         **cfg}, indent=2))
 
-    batcher = Batcher(data, model, cfg, dev)
+    # hidden masks only when the input set is the whole universe; with a subset (e.g. top50k)
+    # the task is "given the subset, reconstruct the rest" and the subset is always visible
+    use_masks = args.input_set == "all"
+    batcher = Batcher(data, model, cfg, dev, use_masks=use_masks)
     rng = np.random.default_rng([SEED, step])
     log = open(run_dir / "log.tsv", "a")
     model.train()
