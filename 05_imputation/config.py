@@ -34,6 +34,12 @@ HELDOUT = None  # TODO: choose it when the dataset list is final, e.g. "GSE11162
 # and the clocks are compared with chronological age only (there is no ground truth).
 REAL_CASE = ["GSE157131"]
 
+# EWAS Data Hub blood samples (make_split.py): random split inside each GSE (project_id)
+EWAS_VAL_FRAC = 0.1
+EWAS_TEST_FRAC = 0.1
+EWAS_NA_MAX = 0.30        # samples with a larger fraction of NA over the universe are dropped
+DISEASE_MIN = 50          # diseases with fewer samples (all kept samples) -> "other disease"
+
 TEST_FRAC = 0.2    # fraction of each dataset in the in-distribution test split
 VAL_FRAC = 0.1     # fraction of each dataset (taken from what is not test) for validation
 SEED = 0
