@@ -75,7 +75,23 @@ def read_bundle(ewas_dir: Path, b: str, samples: list[str], universe: pd.Index) 
     """Betas of the given samples of one bundle: (len(samples), len(universe)) float16, NaN = NA."""
     arr = np.full((len(samples), len(universe)), np.nan, dtype=np.float16)
     z = zipfile.ZipFile(ewas_dir / f"{b}_methylation_v1.zip")
-    reader = pd.read_csv(z.open(f"{b}_methylation_v1.txt"), sep="\t", skiprows=[1], index_col=0,
+    # metadata rows (age, tissue, disease, ...) between the header and the first CpG: their
+    # number differs between bundles
+    n_meta, names = 0, []
+    with z.open(f"{b}_methylation_v1.txt") as f:
+        f.readline()
+        while True:
+            line = f.readline()
+            if not line:
+                raise RuntimeError(f"{b}: no CpG of the universe found in the matrix")
+            first = line.split(b"\t", 1)[0].decode()
+            if first in universe:
+                break
+            names.append(first)
+            n_meta += 1
+    print(f"    {b}: skipping {n_meta} metadata rows {names}", flush=True)
+    reader = pd.read_csv(z.open(f"{b}_methylation_v1.txt"), sep="\t",
+                         skiprows=range(1, 1 + n_meta), index_col=0,
                          usecols=["sample_id", *samples], dtype={s: np.float32 for s in samples},
                          na_values=["NA"], chunksize=CHUNK_ROWS)
     t0, n_rows, n_in = time.time(), 0, 0
