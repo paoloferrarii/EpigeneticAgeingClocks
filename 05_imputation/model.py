@@ -1,7 +1,8 @@
 """Architecture B, MAE style: encoder on the visible CpGs, decoder on the whole 450K universe.
 
 Input:  the visible CpGs (input set minus the hidden ones): value as z-score,
-        plus age / sex / smoking tokens (each can be [MASK] = unknown).
+        plus metadata tokens: age and the categorical fields of n_cat (EWAS data: sex, smoking,
+        disease, tissue); each can be [MASK] = unknown.
 Output: every CpG of the universe: z-score -> beta.
 
 Each CpG of the universe has one learned embedding (a table with one row per CpG): it tells
@@ -31,7 +32,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-N_SMOKING = 6                  # 0 = unknown + 5 categories (config.SMOKING)
+N_SMOKING = 6                  # default n_cat (old datasets): 0 = unknown + config.SMOKING
 N_SEX = 3                      # 0 = unknown, male, female
 
 
@@ -167,10 +168,12 @@ def run_blocks(blocks, x, meta_tok, lay_a, lay_b, use_checkpoint):
 class CpGImputer(nn.Module):
     def __init__(self, cpg: pd.DataFrame, in_mask: np.ndarray, mean: np.ndarray, sdz: np.ndarray,
                  d=64, heads=4, layers=3, dec_layers=1, group_size=128, ff_mult=2, dropout=0.1,
-                 grad_checkpoint=True):
+                 grad_checkpoint=True, n_cat: dict | None = None):
         super().__init__()
+        # categorical metadata: field -> number of codes (0 = unknown / [MASK])
+        n_cat = dict(n_cat or {"sex": N_SEX, "smoking": N_SMOKING})
         self.cfg = dict(d=d, heads=heads, layers=layers, dec_layers=dec_layers,
-                        group_size=group_size, ff_mult=ff_mult, dropout=dropout)
+                        group_size=group_size, ff_mult=ff_mult, dropout=dropout, n_cat=n_cat)
         self.group_size = group_size
         self.grad_checkpoint = grad_checkpoint
         self.n_in = int(np.asarray(in_mask).sum())
@@ -186,9 +189,8 @@ class CpGImputer(nn.Module):
         self.mask_val = nn.Parameter(torch.zeros(d))             # visible but not measured
         self.age_proj = nn.Linear(1, d)
         self.age_mask = nn.Parameter(torch.zeros(d))
-        self.sex_emb = nn.Embedding(N_SEX, d)
-        self.smk_emb = nn.Embedding(N_SMOKING, d)
-        self.meta_type = nn.Parameter(torch.zeros(3, d))
+        self.cat_emb = nn.ModuleDict({k: nn.Embedding(n, d) for k, n in n_cat.items()})
+        self.meta_type = nn.Parameter(torch.zeros(1 + len(n_cat), d))    # age + categorical
         self.encoder = nn.ModuleList([Block(d, heads, ff_mult, dropout) for _ in range(layers)])
         self.enc_norm = nn.LayerNorm(d)
         self.enc_to_dec = nn.Linear(d, d)
@@ -208,7 +210,13 @@ class CpGImputer(nn.Module):
         known = ~torch.isnan(age)
         age_tok = torch.where(known[:, None], self.age_proj(torch.nan_to_num(age)[:, None]),
                               self.age_mask.expand(age.shape[0], -1))
-        toks = torch.stack([age_tok, self.sex_emb(meta["sex"]), self.smk_emb(meta["smoking"])], 1)
+        cat = []
+        for k, emb in self.cat_emb.items():     # field missing from meta -> code 0 (unknown)
+            codes = meta.get(k)
+            if codes is None:
+                codes = torch.zeros(age.shape[0], dtype=torch.long, device=age.device)
+            cat.append(emb(codes))
+        toks = torch.stack([age_tok, *cat], 1)
         return toks + self.meta_type
 
     def forward(self, z_vis, vis_idx, meta):
@@ -255,12 +263,13 @@ def load_model(path, cpg, in_mask, mean, sdz, device="cpu"):
 
 
 def meta_to_torch(meta: dict, device, use_meta=True) -> dict:
-    out = {"age": torch.as_tensor(meta["age"], dtype=torch.float32, device=device),
-           "sex": torch.as_tensor(meta["sex"], dtype=torch.long, device=device),
-           "smoking": torch.as_tensor(meta["smoking"], dtype=torch.long, device=device)}
+    """age -> float tensor (NaN = unknown), every other field -> long codes (0 = unknown).
+    use_meta=False hides every field."""
+    out = {k: torch.as_tensor(v, dtype=torch.float32 if k == "age" else torch.long, device=device)
+           for k, v in meta.items()}
     if not use_meta:
-        out = {"age": torch.full_like(out["age"], math.nan),
-               "sex": torch.zeros_like(out["sex"]), "smoking": torch.zeros_like(out["smoking"])}
+        out = {k: torch.full_like(v, math.nan) if k == "age" else torch.zeros_like(v)
+               for k, v in out.items()}
     return out
 
 
