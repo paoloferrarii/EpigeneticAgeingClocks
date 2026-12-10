@@ -15,6 +15,7 @@ ANNOT_DIR = DATA / "annotation"                    # written by download_annotat
 ANNOT_TABLE = ANNOT_DIR / "cpg_annotation.tsv.gz"
 EWAS_DIR = DATA / "ewas_datahub"                  # written by download_ewas.py (zip bundles)
 WORK_DIR = DATA / "05_imputation"                  # written by build_dataset.py
+EWAS_BLOOD = WORK_DIR / "ewas_blood"               # written by build_ewas.py (beta.npy, samples.tsv)
 RUNS_DIR = WORK_DIR / "runs"                       # one folder per training run / baseline
 
 # --------------------------------------------------------------------------
