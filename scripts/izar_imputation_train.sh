@@ -1,5 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=imp-train
+#SBATCH --account=cs-433
 #SBATCH --partition=gpu
 #SBATCH --qos=normal
 #SBATCH --gres=gpu:1

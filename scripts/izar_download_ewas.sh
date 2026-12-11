@@ -1,5 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=ewas-dl
+#SBATCH --account=cs-433
 #SBATCH --partition=gpu
 #SBATCH --qos=build
 #SBATCH --cpus-per-task=4
