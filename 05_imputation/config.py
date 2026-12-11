@@ -38,6 +38,8 @@ REAL_CASE = ["GSE157131"]
 EWAS_VAL_FRAC = 0.1
 EWAS_TEST_FRAC = 0.1
 EWAS_NA_MAX = 0.30        # samples with a larger fraction of NA over the universe are dropped
+EWAS_CORR_MIN = 0.5       # samples whose correlation with the mean profile is lower are dropped
+                          # (broken data: GSE105420 inverted at -0.99, GSE79237 at ~0; the rest >= 0.77)
 DISEASE_MIN = 50          # diseases with fewer samples (all kept samples) -> "other disease"
 
 TEST_FRAC = 0.2    # fraction of each dataset in the in-distribution test split

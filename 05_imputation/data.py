@@ -131,7 +131,20 @@ def load_data(work_dir: Path = WORK_DIR, splits: list[str] | None = None) -> Dat
 
 
 def input_set(cpg: pd.DataFrame, name: str) -> np.ndarray:
-    """Boolean mask over the universe: the CpGs whose values the model receives."""
+    """Boolean mask over the universe: the CpGs whose values the model receives.
+
+    Supports config.INPUT_SETS keys as well as 'tsv:<ranking.tsv>:<top_k>' for ranked lists.
+    """
+    if name.startswith("tsv:"):
+        _, rest = name.split(":", 1)
+        path_str, k_str = rest.rsplit(":", 1)
+        k = int(k_str)
+        rk = pd.read_csv(path_str, sep="\t", usecols=["cpg_id", "rank"]).sort_values("rank")
+        top_ids = set(rk["cpg_id"].iloc[:k])
+        mask = cpg["probe"].isin(top_ids).to_numpy(bool)
+        if int(mask.sum()) == 0:
+            raise ValueError(f"no probes from {path_str} matched universe")
+        return mask
     if name not in INPUT_SETS:
         raise ValueError(f"unknown input set {name!r}: {list(INPUT_SETS)}")
     spec = INPUT_SETS[name]

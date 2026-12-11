@@ -11,10 +11,14 @@ Output: EWAS_BLOOD/split.tsv   one row per kept sample:
             disease      "control", one of the diseases with >= DISEASE_MIN samples, or "other disease"
             tissue       tissue group (TISSUE_GROUP)
             tissue_raw, disease_raw   values as in EWAS Data Hub
+            corr_mean    Pearson correlation with the mean profile (see Filters)
         EWAS_BLOOD/split_info.json   category lists (code = position + 1, 0 = unknown/masked),
                                      counts, settings
 
-Filters: na_frac <= EWAS_NA_MAX, tissue not in DROP_TISSUES.
+Filters: na_frac <= EWAS_NA_MAX, tissue not in DROP_TISSUES, then correlation with the mean
+profile >= EWAS_CORR_MIN. The mean profile is the per-CpG mean over the samples kept by the first
+two filters; the correlation of a sample is computed on its measured CpGs. It removes broken data
+(inverted betas, betas assigned to the wrong CpGs), not biologically extreme samples.
 Split: random inside each GSE (project_id), EWAS_VAL_FRAC / EWAS_TEST_FRAC of its samples
 (rounded, so GSEs with very few samples end up entirely in train), seed SEED.
 The disease list is computed on all kept samples (disease is an input, not a target).
@@ -32,8 +36,11 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (DISEASE_MIN, EWAS_BLOOD, EWAS_NA_MAX, EWAS_TEST_FRAC,  # noqa: E402
-                    EWAS_VAL_FRAC, SEED, SEX, SMOKING)
+from build_ewas import load_ewas  # noqa: E402
+from config import (DISEASE_MIN, EWAS_BLOOD, EWAS_CORR_MIN, EWAS_NA_MAX,  # noqa: E402
+                    EWAS_TEST_FRAC, EWAS_VAL_FRAC, SEED, SEX, SMOKING)
+
+BLOCK = 512    # sample rows of beta.npy read at a time
 
 SEX_MAP = {"F": "female", "M": "male", "m": "male"}
 SMOKING_MAP = {
@@ -90,6 +97,29 @@ def check_mapped(raw: pd.Series, mapping: dict, name: str):
         raise ValueError(f"{name}: values without a mapping: {unknown}")
 
 
+def corr_with_mean(beta: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """Pearson correlation of each sample (beta rows, increasing) with the per-CpG mean profile
+    over the same samples, on the CpGs measured in that sample."""
+    s, n = np.zeros(beta.shape[1]), np.zeros(beta.shape[1])
+    for a in range(0, len(rows), BLOCK):
+        x = np.asarray(beta[rows[a:a + BLOCK]], dtype=np.float32)
+        ok = ~np.isnan(x)
+        s += np.where(ok, x, 0.0).sum(0)
+        n += ok.sum(0)
+        print(f"  mean profile: {min(a + BLOCK, len(rows))}/{len(rows)}", flush=True)
+    mu = (s / np.maximum(n, 1)).astype(np.float32)
+    corr = np.empty(len(rows))
+    for a in range(0, len(rows), BLOCK):
+        x = np.asarray(beta[rows[a:a + BLOCK]], dtype=np.float32)
+        ok = ~np.isnan(x)
+        cnt = ok.sum(1)
+        dx = np.where(ok, x - (np.where(ok, x, 0.0).sum(1) / cnt)[:, None], 0.0)
+        dm = np.where(ok, mu - (np.where(ok, mu, 0.0).sum(1) / cnt)[:, None], 0.0)
+        corr[a:a + BLOCK] = (dx * dm).sum(1) / np.sqrt((dx ** 2).sum(1) * (dm ** 2).sum(1))
+        print(f"  correlation: {min(a + BLOCK, len(rows))}/{len(rows)}", flush=True)
+    return corr
+
+
 def split_labels(meta: pd.DataFrame) -> np.ndarray:
     rng = np.random.default_rng(SEED)
     labels = np.empty(len(meta), dtype=object)
@@ -114,6 +144,15 @@ def main():
     print(f"{n0} samples; dropped {int(drop_na.sum())} with na_frac > {EWAS_NA_MAX}, "
           f"{int((drop_tissue & ~drop_na).sum())} of tissues {DROP_TISSUES}; kept {len(m)}")
 
+    print("correlation with the mean profile ...", flush=True)
+    ewas, _ = load_ewas(EWAS_BLOOD)
+    m["corr_mean"] = corr_with_mean(ewas.beta, m["row"].to_numpy())
+    drop_corr = m["corr_mean"] < EWAS_CORR_MIN
+    print(f"dropped {int(drop_corr.sum())} with correlation < {EWAS_CORR_MIN}, by GSE:")
+    print(m[drop_corr].groupby("project_id")["corr_mean"].agg(["size", "min", "max"]).to_string())
+    m = m[~drop_corr].reset_index(drop=True)
+    print(f"kept {len(m)}; lowest remaining correlation {m['corr_mean'].min():.3f}")
+
     check_mapped(m["sex"], SEX_MAP, "sex")
     check_mapped(m["smoking"], SMOKING_MAP, "smoking")
     check_mapped(m["tissue"], TISSUE_GROUP, "tissue")
@@ -134,6 +173,7 @@ def main():
     out["tissue"] = m["tissue"].map(TISSUE_GROUP)
     out["tissue_raw"] = m["tissue"]
     out["disease_raw"] = m["disease"]
+    out["corr_mean"] = m["corr_mean"]
     out.to_csv(EWAS_BLOOD / "split.tsv", sep="\t", index=False)
 
     info = dict(
@@ -142,7 +182,8 @@ def main():
                     disease=out["disease"].value_counts().to_dict(),
                     tissue=out["tissue"].value_counts().to_dict()),
         settings=dict(na_max=EWAS_NA_MAX, disease_min=DISEASE_MIN, val_frac=EWAS_VAL_FRAC,
-                      test_frac=EWAS_TEST_FRAC, seed=SEED, drop_tissues=DROP_TISSUES),
+                      test_frac=EWAS_TEST_FRAC, seed=SEED, drop_tissues=DROP_TISSUES,
+                      corr_min=EWAS_CORR_MIN),
     )
     (EWAS_BLOOD / "split_info.json").write_text(json.dumps(info, indent=2))
 
