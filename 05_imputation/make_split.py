@@ -28,6 +28,7 @@ Usage:
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -134,6 +135,12 @@ def split_labels(meta: pd.DataFrame) -> np.ndarray:
 
 
 def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--out-dir", type=Path, default=EWAS_BLOOD,
+                   help="directory for split.tsv and split_info.json (default: EWAS_BLOOD)")
+    out_dir = p.parse_args().out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     m = pd.read_csv(EWAS_BLOOD / "samples.tsv", sep="\t", low_memory=False)
     m.insert(0, "row", np.arange(len(m)))
     n0 = len(m)
@@ -174,7 +181,7 @@ def main():
     out["tissue_raw"] = m["tissue"]
     out["disease_raw"] = m["disease"]
     out["corr_mean"] = m["corr_mean"]
-    out.to_csv(EWAS_BLOOD / "split.tsv", sep="\t", index=False)
+    out.to_csv(out_dir / "split.tsv", sep="\t", index=False)
 
     info = dict(
         sex=SEX, smoking=SMOKING, disease=["control", *diseases, "other disease"], tissue=TISSUES,
@@ -185,14 +192,14 @@ def main():
                       test_frac=EWAS_TEST_FRAC, seed=SEED, drop_tissues=DROP_TISSUES,
                       corr_min=EWAS_CORR_MIN),
     )
-    (EWAS_BLOOD / "split_info.json").write_text(json.dumps(info, indent=2))
+    (out_dir / "split_info.json").write_text(json.dumps(info, indent=2))
 
     print("\nsplit:"); print(out["split"].value_counts().to_string())
     print("\ndisease x split:"); print(pd.crosstab(out["disease"], out["split"]).to_string())
     print("\ntissue x split:"); print(pd.crosstab(out["tissue"], out["split"]).to_string())
     print("\nknown: age", int(out["age"].notna().sum()), "| sex", int(out["sex"].notna().sum()),
           "| smoking", int(out["smoking"].notna().sum()))
-    print(f"\nwritten {EWAS_BLOOD / 'split.tsv'} and split_info.json")
+    print(f"\nwritten {out_dir / 'split.tsv'} and split_info.json")
 
 
 if __name__ == "__main__":
