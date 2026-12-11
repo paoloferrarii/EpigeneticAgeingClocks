@@ -288,7 +288,8 @@ def reconstruct(model: CpGImputer, x: np.ndarray, hidden: np.ndarray, meta: dict
         xb = torch.as_tensor(x[a:a + batch][:, vis_np].astype(np.float32), device=dev)
         z_vis = (xb - model.mean[vis_idx]) / model.sdz[vis_idx]
         m = meta_to_torch({k: v[a:a + batch] for k, v in meta.items()}, dev, use_meta)
-        with torch.autocast(device_type=dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
+        amp_dt = torch.bfloat16 if (dev.type == "cuda" and torch.cuda.is_bf16_supported()) else torch.float16
+        with torch.autocast(device_type=dev.type, dtype=amp_dt, enabled=dev.type == "cuda"):
             z = model(z_vis, vis_idx, m)[:, q].float()
         beta = (z * model.sdz[q] + model.mean[q]).clamp(0, 1)
         out[a:a + len(xb)] = beta.cpu().numpy()
