@@ -31,8 +31,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import CLOCK_FEATURES, CLOCKS, DATA, RUNS_DIR, SCENARIOS, WORK_DIR  # noqa: E402
-from data import input_set, load_data  # noqa: E402
+from config import CLOCK_FEATURES, CLOCKS, DATA, EWAS_BLOOD, RUNS_DIR, SCENARIOS, WORK_DIR  # noqa: E402
+from data import input_set, load_data, load_ewas_data  # noqa: E402
 from masks import scenario_hidden  # noqa: E402
 
 BASELINES = ["median", "knn", "ridge"]
@@ -45,9 +45,17 @@ def parse_args():
     p.add_argument("--no-meta", action="store_true", help="model: hide all metadata")
     p.add_argument("--splits", nargs="+", default=["test"])
     p.add_argument("--scenarios", nargs="+", default=SCENARIOS)
-    p.add_argument("--max-cpgs", type=int, default=50_000, help="hidden CpGs scored for RMSE")
+    p.add_argument("--input-set", default=None,
+                   help="baselines: restrict input CpGs (e.g. top50k or tsv:<path>:50000)")
+    p.add_argument("--max-cpgs", type=int, default=50_000,
+                   help="hidden CpGs scored for RMSE (0 = all measured hidden CpGs)")
+    p.add_argument("--max-samples", type=int, default=0,
+                   help="cap evaluated samples per split (0 = all; e.g. 64 to match train.py val)")
     p.add_argument("--skip-clocks", action="store_true")
+    p.add_argument("--dataset", default="gse", choices=["gse", "ewas"],
+                   help="gse: old standardized datasets; ewas: EWAS blood splits")
     p.add_argument("--work-dir", type=Path, default=WORK_DIR)
+    p.add_argument("--ewas-dir", type=Path, default=EWAS_BLOOD)
     return p.parse_args()
 
 
@@ -94,8 +102,10 @@ def make_predictor(args, data):
     if args.method in BASELINES:
         from baselines import make_baseline
 
-        base = make_baseline(args.method, data)
-        return base.predict, args.method
+        in_mask = input_set(data.cpg, args.input_set) if args.input_set else None
+        base = make_baseline(args.method, data, in_mask=in_mask)
+        tag = f"_{Path(args.input_set.split(':')[1]).stem}" if (args.input_set and args.input_set.startswith("tsv:")) else (f"_{args.input_set}" if args.input_set else "")
+        return base.predict, args.method + tag, in_mask
     import torch
 
     from model import load_model, reconstruct
@@ -110,7 +120,7 @@ def make_predictor(args, data):
 
     def predict(x, hidden, meta, q_idx):
         return reconstruct(model, x, hidden, meta, q_idx, use_meta=use_meta)
-    return predict, name
+    return predict, name, in_mask
 
 
 # --------------------------------------------------------------------------
@@ -121,6 +131,14 @@ def rmse(pred, truth):
     return float(np.sqrt(np.mean((pred[ok] - truth[ok]) ** 2))) if ok.any() else np.nan
 
 
+def z_mse(pred, truth, mean, sdz):
+    ok = ~np.isnan(truth)
+    if not ok.any():
+        return np.nan
+    diff = (pred - truth) / sdz[None, :]
+    return float(np.mean(diff[ok] ** 2))
+
+
 def evaluate_scenario(predict, data, rows, hidden, scen, feats, args, rng):
     x = data.X[rows].astype(np.float32)
     meta = data.meta(rows)
@@ -128,13 +146,18 @@ def evaluate_scenario(predict, data, rows, hidden, scen, feats, args, rng):
     clock_idx = np.unique(np.concatenate(list(feats.values()))) if feats else np.array([], int)
     clock_hidden = clock_idx[hidden[clock_idx]]
     cand = np.setdiff1d(np.flatnonzero(hidden & measured), clock_hidden)
-    sub = rng.choice(cand, size=min(args.max_cpgs, len(cand)), replace=False) if len(cand) else cand
+    if args.max_cpgs > 0 and len(cand) > args.max_cpgs:
+        sub = rng.choice(cand, size=args.max_cpgs, replace=False)
+    else:
+        sub = cand
     q_idx = np.concatenate([np.sort(sub), clock_hidden]).astype(np.int64)
     print(f"  {scen}: {hidden.sum()} hidden CpGs, scoring {len(q_idx)} "
           f"({len(clock_hidden)} clock CpGs) on {len(rows)} samples", flush=True)
     pred = predict(x, hidden, meta, q_idx)
     truth = x[:, q_idx]
     base = {"scenario": scen, "n_samples": len(rows), "n_hidden": int(hidden.sum()),
+            "rmse_all_hidden": rmse(pred, truth),
+            "z_mse_all_hidden": z_mse(pred, truth, data.mean[q_idx], data.sdz[q_idx]),
             "rmse_hidden": rmse(pred[:, :len(sub)], truth[:, :len(sub)]),
             "rmse_clock_cpgs": rmse(pred[:, len(sub):], truth[:, len(sub):])}
     if args.skip_clocks or not feats:
@@ -206,16 +229,23 @@ def evaluate_real(predict, data, rows, feats, args):
 
 def main():
     args = parse_args()
-    need = set(args.splits) | ({"train", "val"} if args.method in BASELINES else set())
-    data = load_data(args.work_dir, splits=sorted(need))
-    predict, name = make_predictor(args, data)
+    extra = {"train", "val"} if args.method == "ridge" else ({"train"} if args.method in BASELINES else set())
+    need = set(args.splits) | extra
+    if args.dataset == "ewas":
+        data = load_ewas_data(args.ewas_dir, splits=sorted(need))
+    else:
+        data = load_data(args.work_dir, splits=sorted(need))
+    predict, name, in_mask = make_predictor(args, data)
     feats = clock_features(pd.Index(data.cpg["probe"]))
     out_dir = RUNS_DIR / name
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"method {name} | clocks: " + ", ".join(f"{c} {len(v)} CpGs" for c, v in feats.items()))
+    print(f"method {name} | dataset {args.dataset} | clocks: " +
+          ", ".join(f"{c} {len(v)} CpGs" for c, v in feats.items()))
 
     for split in args.splits:
         rows = data.rows(split)
+        if args.max_samples > 0:
+            rows = rows[:args.max_samples]
         if not len(rows):
             print(f"[{split}] no samples, skipped")
             continue
@@ -226,7 +256,12 @@ def main():
             res, ages = [], []
             for scen in args.scenarios:
                 rng = np.random.default_rng(0)
-                hidden = scenario_hidden(scen, data.cpg)
+                if scen == "input_set":
+                    if in_mask is None:
+                        raise ValueError("scenario 'input_set' requires a model with an input_set")
+                    hidden = ~in_mask
+                else:
+                    hidden = scenario_hidden(scen, data.cpg)
                 r, a = evaluate_scenario(predict, data, rows, hidden, scen, feats, args, rng)
                 res += r
                 if a is not None:
@@ -235,11 +270,12 @@ def main():
         df = pd.DataFrame(res)
         df.insert(0, "method", name)
         df.insert(1, "split", split)
-        df.to_csv(out_dir / f"eval_{split}.csv", index=False)
+        suffix = f"ewas_{split}" if args.dataset == "ewas" else split
+        df.to_csv(out_dir / f"eval_{suffix}.csv", index=False)
         if ages is not None:
-            ages.to_csv(out_dir / f"eval_{split}_ages.csv")
+            ages.to_csv(out_dir / f"eval_{suffix}_ages.csv")
         print(df.drop(columns=["method"]).to_string(index=False))
-        print("wrote", out_dir / f"eval_{split}.csv")
+        print("wrote", out_dir / f"eval_{suffix}.csv")
 
 
 if __name__ == "__main__":
