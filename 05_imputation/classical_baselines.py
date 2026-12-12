@@ -1,37 +1,49 @@
 #!/usr/bin/env python3
-"""Classical baselines for "input set (+ metadata) -> every other CpG" on the EWAS blood split.
+"""Classical baselines for CpG imputation on the EWAS blood split (train / val / test of
+split.tsv), with the same visible and hidden CpGs as train.py and evaluate.py.
 
-The task is the one train.py trains for an input subset (e.g. top50k): the input CpGs are
-always visible and every other measured CpG has to be reconstructed. Everything is fitted on
-the train split. The hyperparameters (k, lambda, number of components) are chosen on the val
-samples, on a set of tuning CpGs disjoint from the scored ones. Test is scored only when asked
-(--splits val test), with the hyperparameters chosen on val.
+Two kinds of task:
+    --input-set top50k (default)
+        the input set is always visible and every other measured CpG is reconstructed,
+        as train.py --input-set top50k ("from 50K to 450K").
+    --scenarios epic 27k random10 random20 random40 random70
+        the CpGs hidden by masks.scenario_hidden (the same as evaluate.py) are reconstructed
+        from every other measured CpG (input set "all"): random10 = 10% of the 450K CpGs
+        hidden at random ("from 450K to 450K"), epic = the 450K CpGs not on EPIC, 27k = the
+        450K CpGs not on 27K. Hidden CpGs are whole CpGs, the same in every sample.
+
+Everything is fitted on the train split. The hyperparameters (k, lambda, number of components)
+are chosen on the val samples, on a set of tuning CpGs disjoint from the scored ones. Test is
+scored only when asked (--splits val test), with the hyperparameters chosen on val.
 
 Methods (in z-scores of the train mean / sd of each CpG, as in data.py):
     mean     train mean of the CpG, the same for every sample (the floor to beat)
     median   train median of the CpG (what pyaging does for a missing clock CpG)
     meta     metadata only: linear regression of each CpG on age, age^2, sex, smoking, disease,
              tissue (unknown = its own level), least squares over the measured train values
-    knn      mean of the k nearest train samples (distance on the input CpGs), over the
+    knn      mean of the k nearest train samples (distance on the visible CpGs), over the
              neighbours that measure the CpG
-    ridge    kernel ridge from the input CpGs (linear kernel, as baselines.Ridge)
-    pcr      linear regression on the first r principal components of the input CpGs
+    ridge    kernel ridge from the visible CpGs (linear kernel, as baselines.Ridge)
+    pcr      linear regression on the first r principal components of the visible CpGs
              (same eigendecomposition as ridge)
+knn, ridge and pcr only need the linear kernel between samples over the visible CpGs; it is
+computed by blocks of CpGs, so even 450K visible CpGs fit in memory.
 
-Missing values: input NaN -> train mean (z = 0); for ridge / pcr a missing train target is set
-to the train mean; metrics only on measured values.
+Missing values: a missing visible value -> train mean (z = 0); for ridge / pcr a missing train
+target is set to the train mean; metrics only on measured values.
 
 Metrics, per method x evaluation set: beta RMSE and MAE (predictions clipped to [0, 1]) on
 --max-cpgs random target CpGs ("random") and on the target CpGs of config.CLOCKS ("clock").
 "val64" = the first 64 val samples, the ones train.py validates on (its beta-rmse uses every
 target CpG and no clipping, so it is close but not identical).
 
-Writes only to --out-dir: baselines_<input set>.csv and baselines_<input set>_tuning.csv.
+Writes only to --out-dir: baselines_<input set>[_<scenario>].csv and the same with _tuning.
 
 Usage (compute node):
     python 05_imputation/classical_baselines.py --out-dir ~/epiclock_test/05_imputation \
         --max-train 1000 --max-cpgs 5000 --tune-cpgs 1000                       # quick test
     python 05_imputation/classical_baselines.py --out-dir ~/epiclock_test/05_imputation
+    python 05_imputation/classical_baselines.py --out-dir ... --scenarios epic random10
     python 05_imputation/classical_baselines.py --out-dir ... --splits val test  # final numbers
 """
 from __future__ import annotations
@@ -49,13 +61,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import AGE_SCALE, CLOCKS, EWAS_BLOOD, SEED  # noqa: E402
 from data import CAT_FIELDS, from_z, input_set, load_ewas_data, to_z  # noqa: E402
 from evaluate import clock_features  # noqa: E402
+from masks import scenario_hidden  # noqa: E402
 
 METHODS = ["mean", "median", "meta", "knn", "ridge", "pcr"]
+KERNEL_METHODS = {"knn", "ridge", "pcr"}
 KS = [1, 2, 3, 5, 10, 20, 50, 100]
-LAMBDAS = [1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0, 1000.0]
+LAMBDAS = [1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0, 1000.0]
 COMPONENTS = [10, 30, 100, 300, 1000, 3000, 5000]
 META_LAMBDA = 1.0      # small ridge penalty: keeps the per-CpG metadata fits solvable
 CHUNK = 4096           # target CpGs per block in the metadata fit
+GRAM_BLOCK = 8192      # visible CpGs per block in the kernel
 N_VAL64 = 64           # train.py: N_VAL
 
 
@@ -63,7 +78,10 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out-dir", type=Path, required=True,
                    help="folder for the CSVs (tests: ~/epiclock_test/05_imputation)")
-    p.add_argument("--input-set", default="top50k", help="key of config.INPUT_SETS")
+    p.add_argument("--input-set", default=None,
+                   help="key of config.INPUT_SETS (default: top50k, or all with --scenarios)")
+    p.add_argument("--scenarios", nargs="+", default=[],
+                   help="masks.scenario_hidden names: epic 27k random10 random20 random40 random70")
     p.add_argument("--methods", nargs="+", default=METHODS, choices=METHODS)
     p.add_argument("--splits", nargs="+", default=["val"], choices=["val", "test"],
                    help="splits to score (val is always used for tuning); test only at the end")
@@ -77,9 +95,58 @@ def parse_args():
 # --------------------------------------------------------------------------
 # DATA
 # --------------------------------------------------------------------------
+def split_rows(data, max_train, splits):
+    """Train rows (a fixed random subset with --max-train) and the rows of the scored splits."""
+    tr = data.rows("train")
+    if max_train and len(tr) > max_train:
+        sub = np.random.default_rng([SEED, 2])
+        tr = np.sort(sub.choice(tr, size=max_train, replace=False))
+    evals = {"val": data.rows("val")}
+    if "test" in splits:
+        evals["test"] = data.rows("test")
+    return tr, evals
+
+
+def select_cpgs(data, in_name, scen, tune_cpgs, max_cpgs):
+    """Visible CpGs and target columns of one task (input set x scenario), the same in every
+    script and with or without --max-train. Returns vis_idx, q_idx = tuning | random scored |
+    clock target CpGs, the slices of the three parts in q_idx, and a line for the log."""
+    observed = data.cpg["n_obs"].to_numpy() > 0
+    hidden = scenario_hidden(scen, data.cpg) if scen else np.zeros(len(data.cpg), bool)
+    visible = input_set(data.cpg, in_name) & observed & ~hidden
+    target = observed & ~visible
+    if not target.any():
+        raise SystemExit(f"{in_name} {scen or ''}: no CpG to reconstruct")
+    rng = np.random.default_rng([SEED, 1])
+    feats = clock_features(pd.Index(data.cpg["probe"]))
+    clock_all = np.unique(np.concatenate([feats[c] for c in CLOCKS]))
+    clock_idx = clock_all[target[clock_all]]
+    pool = rng.permutation(np.setdiff1d(np.flatnonzero(target), clock_idx))
+    tune_idx = np.sort(pool[:tune_cpgs])
+    rest = pool[tune_cpgs:]
+    score_idx = np.sort(rest if max_cpgs == 0 else rest[:max_cpgs])
+    q_idx = np.concatenate([tune_idx, score_idx, clock_idx])
+    nt, ns = len(tune_idx), len(score_idx)
+    cols = {"tune": slice(0, nt), "random": slice(nt, nt + ns), "clock": slice(nt + ns, len(q_idx))}
+    vis_idx = np.flatnonzero(visible)
+    info = (f"visible {len(vis_idx)} CpGs | targets {int(target.sum())} "
+            f"(tuning {nt}, scored {ns}, clock {len(clock_idx)} of {len(clock_all)})")
+    return vis_idx, q_idx, cols, info
+
+
 def z_block(data, rows, cols):
     """z-scores of the given rows x columns of data.X (float32, NaN = not measured)."""
     return to_z(data.X[np.ix_(rows, cols)], data.mean[cols], data.sdz[cols])
+
+
+def gram(data, rows, cols):
+    """Z Z^T over the given columns for the given rows (z-scores, missing = 0), by blocks of
+    columns: the rows x columns matrix is never held in memory."""
+    g = np.zeros((len(rows), len(rows)))
+    for a in range(0, len(cols), GRAM_BLOCK):
+        z = np.nan_to_num(z_block(data, rows, cols[a:a + GRAM_BLOCK]))
+        g += z @ z.T
+    return g
 
 
 def meta_features(data, rows, age_fill):
@@ -105,6 +172,24 @@ def rmse_mae(pred_z, truth, mean, sdz):
     return float(np.sqrt(np.mean(d ** 2))), float(np.mean(np.abs(d))), len(d)
 
 
+def score_rows(method, param, preds, truth, mean_q, sdz_q, cols, sec):
+    """Result rows of one method: beta RMSE / MAE per scored split (+ val64) x CpG set.
+    preds / truth: split -> samples x q_idx (z-scores / betas)."""
+    out = []
+    for s, pred in preds.items():
+        sets = {s: slice(None)}
+        if s == "val":
+            sets["val64"] = slice(0, N_VAL64)
+        for es, rows in sets.items():
+            for cs in ["random", "clock"]:
+                c = cols[cs]
+                r, a, n = rmse_mae(pred[rows, c], truth[s][rows, c], mean_q[c], sdz_q[c])
+                out.append({"method": method, "param": param, "eval_set": es, "cpgs": cs,
+                            "n_samples": len(truth[s][rows]), "n_cpgs": c.stop - c.start,
+                            "n_values": n, "rmse": r, "mae": a, "seconds": round(sec, 1)})
+    return out
+
+
 # --------------------------------------------------------------------------
 # METHODS
 # --------------------------------------------------------------------------
@@ -123,13 +208,20 @@ def fit_meta(f, y, m, lam=META_LAMBDA):
     return b
 
 
-def nearest(a, b, k):
-    """Indices of the k nearest rows of b for each row of a (squared euclidean), nearest first."""
-    d2 = (a * a).sum(1)[:, None] + (b * b).sum(1)[None] - 2 * (a @ b.T)
-    k = min(k, b.shape[0])
+def nearest(d2, k):
+    """Column indices of the k smallest values of each row of d2, nearest first."""
+    k = min(k, d2.shape[1])
     idx = np.argpartition(d2, k - 1, axis=1)[:, :k]
     order = np.take_along_axis(d2, idx, 1).argsort(1)
     return np.take_along_axis(idx, order, 1)
+
+
+def pick(errs, method, name):
+    """Value with the lowest tuning error; warns when it is the first or last value tried."""
+    best = min(errs, key=errs.get)
+    if len(errs) > 1 and best in (min(errs), max(errs)):
+        print(f"  warning: {method} {name}={best} is at the edge of the grid", flush=True)
+    return best
 
 
 def knn_predict(order, k, y, m):
@@ -141,21 +233,19 @@ def knn_predict(order, k, y, m):
 
 
 class Spectral:
-    """Eigendecomposition of the train linear kernel K = Z Z^T / n_in (Z: input z-scores).
+    """Eigendecomposition of the train linear kernel K = Z Z^T / n_visible.
 
     Kernel ridge and principal component regression differ only by a filter on the
     eigenvalues s: prediction = k(x) V diag(f(s)) V^T Y, with f = 1 / (s + lambda) for ridge
     and f = 1 / s on the r largest eigenvalues (0 elsewhere) for pcr."""
 
-    def __init__(self, z_tr):
-        self.z_tr, self.scale = z_tr, 1.0 / z_tr.shape[1]
-        k = (z_tr @ z_tr.T).astype(np.float64) * self.scale
-        s, v = np.linalg.eigh(k)
+    def __init__(self, k_tr):
+        s, v = np.linalg.eigh(k_tr)
         self.s, self.v = np.clip(s, 0.0, None), v.astype(np.float32)
 
-    def project(self, z):
-        """k(x) V for the rows of z (n x n_train)."""
-        return ((z @ self.z_tr.T) * self.scale) @ self.v
+    def project(self, k_x):
+        """k(x) V for the rows of the cross kernel k_x (n x n_train)."""
+        return k_x.astype(np.float32) @ self.v
 
     def filt(self, method, g):
         if method == "ridge":
@@ -170,45 +260,34 @@ class Spectral:
 
 
 # --------------------------------------------------------------------------
-# MAIN
+# ONE TASK (input set x scenario)
 # --------------------------------------------------------------------------
-def main():
-    args = parse_args()
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+def run(data, args, in_name, scen, tr, evals):
     t_start = time.time()
-    data = load_ewas_data(args.data_dir, splits=sorted({"train", "val", *args.splits}))
-    rng = np.random.default_rng([SEED, 1])          # CpG choice: same with or without --max-train
+    tag = in_name if scen is None else f"{in_name}_{scen}"
+    vis_idx, q_idx, cols, info = select_cpgs(data, in_name, scen, args.tune_cpgs, args.max_cpgs)
+    print(f"\n=== {tag}: {info} | train {len(tr)} | "
+          + " | ".join(f"{s} {len(r)}" for s, r in evals.items()), flush=True)
 
-    tr = data.rows("train")
-    if args.max_train and len(tr) > args.max_train:
-        sub = np.random.default_rng([SEED, 2])
-        tr = np.sort(sub.choice(tr, size=args.max_train, replace=False))
-    evals = {"val": data.rows("val")}
-    if "test" in args.splits:
-        evals["test"] = data.rows("test")
+    # kernel between samples over the visible CpGs (train first, then the evaluated splits)
+    n_tr = len(tr)
+    if KERNEL_METHODS & set(args.methods):
+        t0 = time.time()
+        rows = np.concatenate([tr, *evals.values()])
+        pos, a = {}, n_tr
+        for s, r in evals.items():
+            pos[s] = slice(a, a + len(r))
+            a += len(r)
+        g = gram(data, rows, vis_idx)
+        sq = np.diag(g).copy()
+        k_tr = g[:n_tr, :n_tr] / len(vis_idx)
+        k_x = {s: g[pos[s], :n_tr] / len(vis_idx) for s in evals}
+        d2 = {s: sq[pos[s]][:, None] + sq[:n_tr][None] - 2 * g[pos[s], :n_tr] for s in evals}
+        del g
+        print(f"  kernel over {len(vis_idx)} CpGs in {time.time() - t0:.0f}s", flush=True)
 
-    # columns: input CpGs, then target CpGs = tuning | random scored | clock
-    in_mask = input_set(data.cpg, args.input_set)
-    target = (data.cpg["n_obs"].to_numpy() > 0) & ~in_mask
-    in_idx = np.flatnonzero(in_mask)
-    feats = clock_features(pd.Index(data.cpg["probe"]))
-    clock_all = np.unique(np.concatenate([feats[c] for c in CLOCKS]))
-    clock_idx = clock_all[target[clock_all]]
-    pool = rng.permutation(np.setdiff1d(np.flatnonzero(target), clock_idx))
-    tune_idx = np.sort(pool[:args.tune_cpgs])
-    rest = pool[args.tune_cpgs:]
-    score_idx = np.sort(rest if args.max_cpgs == 0 else rest[:args.max_cpgs])
-    q_idx = np.concatenate([tune_idx, score_idx, clock_idx])
-    nt, ns = len(tune_idx), len(score_idx)
-    cols = {"tune": slice(0, nt), "random": slice(nt, nt + ns), "clock": slice(nt + ns, len(q_idx))}
-    print(f"input set {args.input_set}: {len(in_idx)} CpGs | targets {int(target.sum())} "
-          f"(tuning {nt}, scored {ns}, clock {len(clock_idx)} of {len(clock_all)}) | "
-          f"train {len(tr)} | " + " | ".join(f"{s} {len(r)}" for s, r in evals.items()), flush=True)
-
-    # everything the methods need, then the full matrix is released
+    # targets
     mean_q, sdz_q = data.mean[q_idx], data.sdz[q_idx]
-    zin_tr = np.nan_to_num(z_block(data, tr, in_idx))
-    zin = {s: np.nan_to_num(z_block(data, r, in_idx)) for s, r in evals.items()}
     truth = {s: data.X[np.ix_(r, q_idx)].astype(np.float32) for s, r in evals.items()}
     z_tr = z_block(data, tr, q_idx)
     med = None
@@ -222,8 +301,7 @@ def main():
     age_fill = float(np.nanmean(data.samples["age"].to_numpy(float)[tr])) / AGE_SCALE
     f_tr = meta_features(data, tr, age_fill)
     f_x = {s: meta_features(data, r, age_fill) for s, r in evals.items()}
-    data.X = None
-    print(f"data ready in {time.time() - t_start:.0f}s", flush=True)
+    print(f"  data ready in {time.time() - t_start:.0f}s", flush=True)
 
     def tune_err(pred_tune):
         return rmse_mae(pred_tune, truth["val"][:, cols["tune"]],
@@ -241,21 +319,20 @@ def main():
             b = fit_meta(f_tr, y_tr, m_tr)
             preds = {s: (f_x[s] @ b).astype(np.float32) for s in evals}
         elif method == "knn":
-            order = {s: nearest(zin[s], zin_tr, max(KS)) for s in evals}
+            order = {s: nearest(d2[s], max(KS)) for s in evals}
             errs = {}
             for k in KS:
-                if k <= len(tr):
+                if k <= n_tr:
                     pt = knn_predict(order["val"], k, y_tr[:, cols["tune"]], m_tr[:, cols["tune"]])
                     errs[k] = tune_err(pt)
                     tuning.append({"method": method, "param": f"k={k}", "val_rmse_tune": errs[k]})
-            k = min(errs, key=errs.get)
+            k = pick(errs, method, "k")
             param = f"k={k}"
             preds = {s: knn_predict(order[s], k, y_tr, m_tr) for s in evals}
         else:                                                     # ridge, pcr
             if spec is None:
-                print("  eigendecomposition of the train kernel ...", flush=True)
-                spec = Spectral(zin_tr)
-                kv = {s: spec.project(zin[s]) for s in evals}
+                spec = Spectral(k_tr)
+                kv = {s: spec.project(k_x[s]) for s in evals}
                 p_tune = spec.v.T @ y_tr[:, cols["tune"]]
             grid = LAMBDAS if method == "ridge" else COMPONENTS
             name = "lambda" if method == "ridge" else "r"
@@ -266,36 +343,48 @@ def main():
                     continue
                 errs[g] = tune_err((kv["val"] * f) @ p_tune)
                 tuning.append({"method": method, "param": f"{name}={g}", "val_rmse_tune": errs[g]})
-            g = min(errs, key=errs.get)
+            g = pick(errs, method, name)
             param = f"{name}={g}"
             f = spec.filt(method, g)
             preds = {s: (((kv[s] * f) @ spec.v.T) @ y_tr).astype(np.float32) for s in evals}
         sec = time.time() - t0
-
-        for s, pred in preds.items():
-            sets = {s: slice(None)}
-            if s == "val":
-                sets["val64"] = slice(0, N_VAL64)
-            for es, rows in sets.items():
-                for cs in ["random", "clock"]:
-                    c = cols[cs]
-                    r, a, n = rmse_mae(pred[rows, c], truth[s][rows, c], mean_q[c], sdz_q[c])
-                    results.append({"method": method, "param": param, "eval_set": es, "cpgs": cs,
-                                    "n_samples": len(truth[s][rows]), "n_cpgs": c.stop - c.start,
-                                    "n_values": n, "rmse": r, "mae": a, "seconds": round(sec, 1)})
+        results += score_rows(method, param, preds, truth, mean_q, sdz_q, cols, sec)
         val_r = [x["rmse"] for x in results
                  if x["method"] == method and x["eval_set"] == "val" and x["cpgs"] == "random"][0]
         print(f"  {method:7s} {param:12s} val rmse {val_r:.4f}  ({sec:.0f}s)", flush=True)
 
     res = pd.DataFrame(results)
-    res.insert(0, "input_set", args.input_set)
-    out = args.out_dir / f"baselines_{args.input_set}.csv"
+    res.insert(0, "scenario", scen or "none")
+    res.insert(0, "input_set", in_name)
+    res.insert(2, "n_visible", len(vis_idx))
+    out = args.out_dir / f"baselines_{tag}.csv"
     res.to_csv(out, index=False)
-    pd.DataFrame(tuning).to_csv(args.out_dir / f"baselines_{args.input_set}_tuning.csv", index=False)
-    print("\nbeta RMSE (random target CpGs / clock target CpGs):")
+    tun = pd.DataFrame(tuning)
+    tun.insert(0, "scenario", scen or "none")
+    tun.insert(0, "input_set", in_name)
+    tun.to_csv(args.out_dir / f"baselines_{tag}_tuning.csv", index=False)
+    print(f"\n{tag}: beta RMSE (random target CpGs / clock target CpGs):")
     print(res.pivot_table(index=["method", "param"], columns=["eval_set", "cpgs"], values="rmse",
                           sort=False).round(4).to_string())
-    print(f"\nwrote {out} | total {time.time() - t_start:.0f}s")
+    print(f"wrote {out} | {time.time() - t_start:.0f}s", flush=True)
+
+
+# --------------------------------------------------------------------------
+# MAIN
+# --------------------------------------------------------------------------
+def main():
+    args = parse_args()
+    in_name = args.input_set or ("all" if args.scenarios else "top50k")
+    for scen in args.scenarios:
+        scenario_hidden(scen, pd.DataFrame({"on_epic": [True], "on_27k": [True]}))  # name check
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    t_start = time.time()
+    data = load_ewas_data(args.data_dir, splits=sorted({"train", "val", *args.splits}))
+
+    tr, evals = split_rows(data, args.max_train, args.splits)
+    for scen in args.scenarios or [None]:
+        run(data, args, in_name, scen, tr, evals)
+    print(f"\ntotal {time.time() - t_start:.0f}s")
 
 
 if __name__ == "__main__":
