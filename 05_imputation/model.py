@@ -288,7 +288,11 @@ def reconstruct(model: CpGImputer, x: np.ndarray, hidden: np.ndarray, meta: dict
         xb = torch.as_tensor(x[a:a + batch][:, vis_np].astype(np.float32), device=dev)
         z_vis = (xb - model.mean[vis_idx]) / model.sdz[vis_idx]
         m = meta_to_torch({k: v[a:a + batch] for k, v in meta.items()}, dev, use_meta)
-        amp_dt = torch.bfloat16 if (dev.type == "cuda" and torch.cuda.is_bf16_supported()) else torch.float16
+        # bf16 only with native hardware support (compute capability >= 8: A100, L40S, H100).
+        # On a V100 is_bf16_supported() can be True through emulation, and bf16 there makes
+        # attention fall back to the full score matrix (110 GiB in the decoder).
+        native_bf16 = dev.type == "cuda" and torch.cuda.get_device_capability(dev)[0] >= 8
+        amp_dt = torch.bfloat16 if native_bf16 else torch.float16
         with torch.autocast(device_type=dev.type, dtype=amp_dt, enabled=dev.type == "cuda"):
             z = model(z_vis, vis_idx, m)[:, q].float()
         beta = (z * model.sdz[q] + model.mean[q]).clamp(0, 1)
