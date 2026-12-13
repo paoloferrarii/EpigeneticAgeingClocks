@@ -44,7 +44,7 @@ import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from classical_baselines import (GRAM_BLOCK, rmse_mae, score_rows, select_cpgs,  # noqa: E402
-                                 split_rows, z_block)
+                                 set_tag, split_rows, z_block)
 from config import EWAS_BLOOD, SEED  # noqa: E402
 from data import load_ewas_data  # noqa: E402
 from masks import scenario_hidden  # noqa: E402
@@ -57,7 +57,8 @@ def parse_args():
     p.add_argument("--out-dir", type=Path, required=True,
                    help="folder for the CSVs (tests: ~/epiclock_test/05_imputation/nn)")
     p.add_argument("--input-set", default=None,
-                   help="key of config.INPUT_SETS (default: top50k, or all with --scenarios)")
+                   help="key of config.INPUT_SETS or tsv:<ranking.tsv>:<k> "
+                        "(default: top50k, or all with --scenarios)")
     p.add_argument("--scenarios", nargs="+", default=[],
                    help="masks.scenario_hidden names: epic 27k random10 random20 random40 random70")
     p.add_argument("--splits", nargs="+", default=["val"], choices=["val", "test"],
@@ -173,7 +174,7 @@ def train(model, x_tr, y_tr, x_va, tune_err, args, dev, log):
 # --------------------------------------------------------------------------
 def run(data, args, in_name, scen, tr, evals, dev):
     t_start = time.time()
-    tag = in_name if scen is None else f"{in_name}_{scen}"
+    tag = set_tag(in_name) if scen is None else f"{set_tag(in_name)}_{scen}"
     hidden = [h for h in args.hidden if h > 0]
     method = "mlp" if hidden else "linear"
     config = (f"{method}_h{'-'.join(map(str, hidden)) or 0}_do{args.dropout}_ido{args.input_dropout}"
@@ -212,7 +213,7 @@ def run(data, args, in_name, scen, tr, evals, dev):
     res = pd.DataFrame(score_rows(method, f"{config}_ep{best_epoch}", preds, truth,
                                   mean_q, sdz_q, cols, sec))
     res.insert(0, "scenario", scen or "none")
-    res.insert(0, "input_set", in_name)
+    res.insert(0, "input_set", set_tag(in_name))
     res.insert(2, "n_visible", len(vis_idx))
     res["val_rmse_tune"] = best
     res["epochs"] = best_epoch

@@ -45,6 +45,14 @@ Usage (compute node):
     python 05_imputation/classical_baselines.py --out-dir ~/epiclock_test/05_imputation
     python 05_imputation/classical_baselines.py --out-dir ... --scenarios epic random10
     python 05_imputation/classical_baselines.py --out-dir ... --splits val test  # final numbers
+    python 05_imputation/classical_baselines.py --out-dir ... \
+        --input-set top50k tsv:<dir>/svd_qr.tsv:50000 ...                # several input sets
+    python 05_imputation/classical_baselines.py --out-dir ... --common-targets \
+        --input-set top50k tsv:<dir>/svd_qr.tsv:50000 ...                # same targets for all
+
+Input sets select different CpGs, so they leave different CpGs to reconstruct: e.g. the most
+variable CpGs as input leave the least variable (easiest) ones as targets. Compare input sets
+with --common-targets: only CpGs outside every given input set are tuned and scored.
 """
 from __future__ import annotations
 
@@ -78,8 +86,12 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out-dir", type=Path, required=True,
                    help="folder for the CSVs (tests: ~/epiclock_test/05_imputation)")
-    p.add_argument("--input-set", default=None,
-                   help="key of config.INPUT_SETS (default: top50k, or all with --scenarios)")
+    p.add_argument("--input-set", nargs="+", default=None,
+                   help="one or more keys of config.INPUT_SETS or tsv:<ranking.tsv>:<k> "
+                        "(default: top50k, or all with --scenarios)")
+    p.add_argument("--common-targets", action="store_true",
+                   help="tune and score only CpGs outside every given input set, so that all "
+                        "input sets are scored on the same CpGs (output name ends in _common)")
     p.add_argument("--scenarios", nargs="+", default=[],
                    help="masks.scenario_hidden names: epic 27k random10 random20 random40 random70")
     p.add_argument("--methods", nargs="+", default=METHODS, choices=METHODS)
@@ -107,14 +119,35 @@ def split_rows(data, max_train, splits):
     return tr, evals
 
 
-def select_cpgs(data, in_name, scen, tune_cpgs, max_cpgs):
+def set_tag(in_name):
+    """Short name of an input set for file names: tsv:<dir>/svd_qr.tsv:50000 -> svd_qr_50k."""
+    if not in_name.startswith("tsv:"):
+        return in_name
+    path, k = in_name[4:].rsplit(":", 1)
+    k = int(k)
+    return f"{Path(path).stem}_{k // 1000}k" if k % 1000 == 0 else f"{Path(path).stem}_{k}"
+
+
+def common_exclude(data, in_names):
+    """CpGs in at least one of the input sets: excluded from the targets with --common-targets."""
+    out = np.zeros(len(data.cpg), bool)
+    for name in in_names:
+        out |= input_set(data.cpg, name)
+    return out
+
+
+def select_cpgs(data, in_name, scen, tune_cpgs, max_cpgs, exclude=None):
     """Visible CpGs and target columns of one task (input set x scenario), the same in every
     script and with or without --max-train. Returns vis_idx, q_idx = tuning | random scored |
-    clock target CpGs, the slices of the three parts in q_idx, and a line for the log."""
+    clock target CpGs, the slices of the three parts in q_idx, and a line for the log.
+    exclude (bool over the universe, optional): CpGs never tuned or scored on; with the union
+    of several input sets every one of them gets the same tuning / scored / clock CpGs."""
     observed = data.cpg["n_obs"].to_numpy() > 0
     hidden = scenario_hidden(scen, data.cpg) if scen else np.zeros(len(data.cpg), bool)
     visible = input_set(data.cpg, in_name) & observed & ~hidden
     target = observed & ~visible
+    if exclude is not None:
+        target &= ~exclude
     if not target.any():
         raise SystemExit(f"{in_name} {scen or ''}: no CpG to reconstruct")
     rng = np.random.default_rng([SEED, 1])
@@ -262,10 +295,13 @@ class Spectral:
 # --------------------------------------------------------------------------
 # ONE TASK (input set x scenario)
 # --------------------------------------------------------------------------
-def run(data, args, in_name, scen, tr, evals):
+def run(data, args, in_name, scen, tr, evals, exclude=None):
     t_start = time.time()
-    tag = in_name if scen is None else f"{in_name}_{scen}"
-    vis_idx, q_idx, cols, info = select_cpgs(data, in_name, scen, args.tune_cpgs, args.max_cpgs)
+    tag = set_tag(in_name) if scen is None else f"{set_tag(in_name)}_{scen}"
+    if exclude is not None:
+        tag += "_common"
+    vis_idx, q_idx, cols, info = select_cpgs(data, in_name, scen, args.tune_cpgs, args.max_cpgs,
+                                             exclude)
     print(f"\n=== {tag}: {info} | train {len(tr)} | "
           + " | ".join(f"{s} {len(r)}" for s, r in evals.items()), flush=True)
 
@@ -354,14 +390,15 @@ def run(data, args, in_name, scen, tr, evals):
         print(f"  {method:7s} {param:12s} val rmse {val_r:.4f}  ({sec:.0f}s)", flush=True)
 
     res = pd.DataFrame(results)
+    res.insert(0, "targets", "common" if exclude is not None else "own")
     res.insert(0, "scenario", scen or "none")
-    res.insert(0, "input_set", in_name)
-    res.insert(2, "n_visible", len(vis_idx))
+    res.insert(0, "input_set", set_tag(in_name))
+    res.insert(3, "n_visible", len(vis_idx))
     out = args.out_dir / f"baselines_{tag}.csv"
     res.to_csv(out, index=False)
     tun = pd.DataFrame(tuning)
     tun.insert(0, "scenario", scen or "none")
-    tun.insert(0, "input_set", in_name)
+    tun.insert(0, "input_set", set_tag(in_name))
     tun.to_csv(args.out_dir / f"baselines_{tag}_tuning.csv", index=False)
     print(f"\n{tag}: beta RMSE (random target CpGs / clock target CpGs):")
     print(res.pivot_table(index=["method", "param"], columns=["eval_set", "cpgs"], values="rmse",
@@ -374,16 +411,23 @@ def run(data, args, in_name, scen, tr, evals):
 # --------------------------------------------------------------------------
 def main():
     args = parse_args()
-    in_name = args.input_set or ("all" if args.scenarios else "top50k")
+    in_names = args.input_set or ["all" if args.scenarios else "top50k"]
     for scen in args.scenarios:
         scenario_hidden(scen, pd.DataFrame({"on_epic": [True], "on_27k": [True]}))  # name check
+    if args.common_targets and args.scenarios:
+        raise SystemExit("--common-targets is for several input sets without --scenarios")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
     data = load_ewas_data(args.data_dir, splits=sorted({"train", "val", *args.splits}))
 
+    exclude = common_exclude(data, in_names) if args.common_targets else None
+    if exclude is not None:
+        print(f"common targets: CpGs outside all {len(in_names)} input sets "
+              f"(union of the input sets {int(exclude.sum())} CpGs)", flush=True)
     tr, evals = split_rows(data, args.max_train, args.splits)
-    for scen in args.scenarios or [None]:
-        run(data, args, in_name, scen, tr, evals)
+    for in_name in in_names:
+        for scen in args.scenarios or [None]:
+            run(data, args, in_name, scen, tr, evals, exclude)
     print(f"\ntotal {time.time() - t_start:.0f}s")
 
 
