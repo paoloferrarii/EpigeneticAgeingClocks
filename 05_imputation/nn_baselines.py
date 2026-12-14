@@ -112,10 +112,14 @@ def build(n_in, n_out, hidden, dropout, input_dropout):
 
 
 @torch.no_grad()
-def soft_threshold(model, t):
+def soft_threshold(model, t, rows=1024):
+    """sign(w) * max(|w| - t, 0), written as w - clamp(w, -t, t) (the same values) and applied
+    in place by blocks of rows: no temporary copy of the whole weight matrix, which with 100K
+    visible CpGs is about 4 GB per copy."""
     for m in model.modules():
         if isinstance(m, nn.Linear):
-            m.weight.copy_(m.weight.sign() * (m.weight.abs() - t).clamp_(min=0))
+            for w in m.weight.split(rows):
+                w.sub_(w.clamp(-t, t))
 
 
 @torch.no_grad()
@@ -157,7 +161,7 @@ def train(model, x_tr, y_tr, x_va, tune_err, args, dev, log):
               f"val rmse (tuning CpGs) {val:.4f}  ({sec:.0f}s)", flush=True)
         if val < best:
             best, best_epoch = val, epoch
-            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         if epoch - best_epoch >= args.patience:
             break
         if args.max_minutes and sec > 60 * args.max_minutes:
