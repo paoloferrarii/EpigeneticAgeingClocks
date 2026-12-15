@@ -1,7 +1,6 @@
 """Load the data for training / baselines / evaluation, and the shared helpers.
 
-load_ewas_data: EWAS Data Hub blood samples (build_ewas.py + make_split.py), the main data.
-load_data:      the old standardized GSEs (build_dataset.py), for a later external test.
+load_ewas_data: EWAS Data Hub blood samples (build_ewas.py + make_split.py).
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (AGE_SCALE, ANNOT_TABLE, EWAS_BLOOD, INPUT_SETS, SD_THRESHOLD,  # noqa: E402
-                    SEX, SMOKING, WORK_DIR)
+                    SEX, SMOKING)
 
 SD_FLOOR = 0.02   # z-scores use max(sd, SD_FLOOR): near-constant CpGs do not explode
 CAT_FIELDS = ["sex", "smoking", "disease", "tissue"]   # categorical metadata, code 0 = unknown
@@ -112,22 +111,6 @@ def load_ewas_data(path: Path = EWAS_BLOOD, splits: list[str] | None = None) -> 
     print(f"loaded {len(samples)} samples x {X.shape[1]} CpGs ({X.nbytes / 2**30:.1f} GB) "
           f"in {time.time() - t0:.0f}s", flush=True)
     return Data(cpg=cpg, samples=samples, X=X, n_cat=n_cat)
-
-
-def load_data(work_dir: Path = WORK_DIR, splits: list[str] | None = None) -> Data:
-    """Load the tables and the betas (only the rows of `splits`, all rows if None)."""
-    cpg = pd.read_csv(work_dir / "cpg.tsv.gz", sep="\t")
-    samples = pd.read_csv(work_dir / "samples.tsv", sep="\t")
-    if splits is not None:
-        samples = samples[samples["split"].isin(splits)]
-    parts = []
-    for gse, sub in samples.groupby("gse", sort=False):
-        x = np.load(work_dir / "X" / f"{gse}.npy", mmap_mode="r")
-        parts.append(np.asarray(x[sub["row"].to_numpy()]))
-    samples = pd.concat([sub for _, sub in samples.groupby("gse", sort=False)],
-                        ignore_index=True)
-    X = np.concatenate(parts) if parts else np.empty((0, len(cpg)), np.float16)
-    return Data(cpg=cpg, samples=samples, X=X)
 
 
 def input_set(cpg: pd.DataFrame, name: str) -> np.ndarray:

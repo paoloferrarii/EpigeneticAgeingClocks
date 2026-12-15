@@ -9,9 +9,8 @@
 #SBATCH --time=08:00:00
 #SBATCH --output=%x-%j.out
 
-# Evaluate a model run or a baseline (median, knn, ridge).
-# Uso: sbatch scripts/izar_imputation_eval.sh --method ridge --splits test heldout
-#      sbatch scripts/izar_imputation_eval.sh --method b_all --splits test heldout real
+# Transformer runs on the task of baselines.py / mlp.py: beta RMSE / MAE and clock ages.
+# Uso: sbatch scripts/izar_imputation_eval.sh --out-dir <dir> --runs <run> ... --splits val test --max-cpgs 0
 set -e
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate MLproject1
