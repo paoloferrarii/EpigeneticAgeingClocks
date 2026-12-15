@@ -28,7 +28,7 @@ export HF_HUB_CACHE="${HF_HUB_CACHE:-$PROJECT_DIR/data/clocks}"
 echo "[job] host=$(hostname) job=${SLURM_JOB_ID:-local}"
 free -h | head -2
 
-python -u 06_downstream/run_disease_after_recon.py \
+python -u 06_downstream/ops.py disease \
   --input-set tsv:data/feature_rankings_v2/cluster_hybrid_complete.tsv:50000
 
 echo "[job] done"

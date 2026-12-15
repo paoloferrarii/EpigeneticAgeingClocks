@@ -3,6 +3,23 @@
 Scripts that take a trained panel+imputer and ask whether **clock ages** and
 **disease AgeAccel** survive reconstruction.
 
+**Rule:** code can live in any checkout. Data always comes from `EPICLOCK_DATA`
+(same as `05_imputation/config.py`). Default:
+
+`/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data`
+
+```bash
+export EPICLOCK_DATA=/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data
+```
+
+| Path | Role |
+|------|------|
+| `paths.py` | DATA, RESULTS, CLOCK_AGES, panel defaults |
+| `ops.py` | Ridge: `ages`, `disease`, `diag` |
+| `run_clock_age_eval.py` | Neural eval into `_clock_ages_summary/` |
+| `downstream_applications.ipynb` | Main story (reads cached CSVs) |
+| `ridge_weight_ablation.ipynb` | Top-k vs random-k ridge ablation |
+
 ## Outputs
 
 | Path | What |
@@ -11,26 +28,29 @@ Scripts that take a trained panel+imputer and ask whether **clock ages** and
 | `.../eval_ewas_test_ages.csv` | Per-sample complete vs recon ages |
 | `results/eval/disease_GSE42861_ewas_complete_matched.csv` | RA AgeAccel on matched complete EWAS (`n=412`) |
 | `results/eval/disease_GSE42861_reconstructed_ridge50k.csv` | Same after ridge@50k recon |
+| `results/eval/ridge_weight_diagnostics_cluster50k/` | Primal/dual CSVs, ablation, summary |
 
-Numbers and tables: `docs/eval/week_results.md` §§6-7. 
-Notebook walkthrough: `downstream_applications.ipynb`.
+Numbers and tables: `docs/eval/week_results.md` §§6-7.
 
 ## Run (compute node / sbatch)
+
+Edit notebooks from `~/EpigeneticAgeingClocks`. Sbatch jobs `cd` to the
+`/work/.../ML4Science_Barry` checkout; keep that copy in sync before submitting.
 
 Neural (reads `best.pt` from the original run dir; writes into `_clock_ages_summary/`):
 
 ```bash
 python 06_downstream/run_clock_age_eval.py \
- --run cluster_hybrid_complete_d32 --split test
+  --run cluster_hybrid_complete_d32 --split test
 ```
 
-Ridge (lean path; needs ~46G: use `scripts/kuma_ridge_clock_ages.sbatch`):
+Ridge clock ages (~46G RAM; use sbatch on Kuma):
 
 ```bash
 sbatch scripts/kuma_ridge_clock_ages.sbatch
 # or one panel:
-python 06_downstream/run_ridge_clock_ages_lean.py \
- --panel cluster_hybrid_complete --k 50000
+python 06_downstream/ops.py ages \
+  --input-set tsv:data/feature_rankings_v2/cluster_hybrid_complete.tsv:50000
 ```
 
 Disease after recon:
@@ -38,7 +58,7 @@ Disease after recon:
 ```bash
 sbatch scripts/kuma_disease_after_recon.sbatch
 # or:
-python 06_downstream/run_disease_after_recon.py
+python 06_downstream/ops.py disease
 ```
 
 ## Ridge weight diagnostics (top-k domination check)
@@ -49,17 +69,7 @@ for clock targets, dual `|α|` over train samples, and query-side top-10/100 abl
 ```bash
 sbatch scripts/kuma_ridge_weight_diagnostics.sbatch
 # or:
-python 06_downstream/ridge_weight_diagnostics.py
+python 06_downstream/ops.py diag --ablate-ks 10 100
 ```
 
-Outputs: `results/eval/ridge_weight_diagnostics_cluster50k/`. 
-Notebook section **1d** in `downstream_applications.ipynb`.
-
-## Status (2026-12-15)
-
-- 5 neural + 5 ridge clock-age summaries filled under `_clock_ages_summary/`.
-- Ridge primary (`cluster_hybrid_complete`): Horvath/Hannum/PhenoAge
- `mae_vs_complete` ≈ 2.89 / 2.74 / 3.85 y; neural on the same panel ≈ 13 / 12 / 16 y.
-- Matched disease: PhenoAge `beta_dis` +2.53 (complete) vs +2.42 (ridge recon), `n=412`.
-- Ridge weight diagnostics: primal top-1000 L1 ≈ 2.8%; query-side top-100
- ΔMAE ≈ 0.77 y vs ≈ 0.01 y for random-100 (`ridge_weight_diagnostics_cluster50k/`).
+Analysis: `ridge_weight_ablation.ipynb`. Story tables: `downstream_applications.ipynb`.
