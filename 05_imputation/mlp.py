@@ -73,7 +73,6 @@ def parse_args():
     p.add_argument("--max-minutes", type=float, default=0,
                    help="stop training a task after this many minutes (0 = no limit); "
                         "the best epoch so far is scored")
-    p.add_argument("--skip-clocks", action="store_true", help="no clock ages (quick tests)")
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
     return p.parse_args()
 
@@ -217,13 +216,12 @@ def run(data, args, in_name, scen, tr, evals, dev):
     print(f"\n{tag} | {config}: best epoch {best_epoch}, val rmse (tuning CpGs) {best:.4f}")
     print(res.pivot_table(index=["method"], columns=["eval_set", "cpgs"], values="rmse",
                           sort=False).round(4).to_string())
-    if not args.skip_clocks:
-        clk, ages = clock_eval(method, f"{config}_ep{best_epoch}", preds, data, evals, q_idx, cols)
-        clk.insert(0, "scenario", scen or "none")
-        clk.insert(0, "input_set", set_tag(in_name))
-        clk.to_csv(args.out_dir / f"nn_{tag}_{config}_clocks.csv", index=False)
-        ages.to_csv(args.out_dir / f"nn_{tag}_{config}_clock_ages.csv")
-        print(clk.drop(columns=["input_set", "scenario", "method", "param"]).round(3).to_string(index=False))
+    clk, ages = clock_eval(method, f"{config}_ep{best_epoch}", preds, data, evals, q_idx, cols)
+    clk.insert(0, "scenario", scen or "none")
+    clk.insert(0, "input_set", set_tag(in_name))
+    clk.to_csv(args.out_dir / f"nn_{tag}_{config}_clocks.csv", index=False)
+    ages.to_csv(args.out_dir / f"nn_{tag}_{config}_clock_ages.csv")
+    print(clk.drop(columns=["input_set", "scenario", "method", "param"]).round(3).to_string(index=False))
     print(f"wrote {out} | {time.time() - t_start:.0f}s", flush=True)
     del x_tr, y_tr, x_ev, model
     if dev.type == "cuda":

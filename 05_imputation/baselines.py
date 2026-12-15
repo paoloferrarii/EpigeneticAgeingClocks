@@ -99,7 +99,6 @@ def parse_args():
     p.add_argument("--max-cpgs", type=int, default=50_000, help="random target CpGs scored, 0 = all")
     p.add_argument("--tune-cpgs", type=int, default=5_000, help="target CpGs for choosing lambda")
     p.add_argument("--max-train", type=int, default=0, help="random train subset, 0 = all (quick tests)")
-    p.add_argument("--skip-clocks", action="store_true", help="no clock ages (quick tests)")
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
     return p.parse_args()
 
@@ -248,10 +247,9 @@ def run(data, args, in_name, scen, tr, evals, exclude=None):
         val_r = [x["rmse"] for x in results
                  if x["method"] == method and x["eval_set"] == "val" and x["cpgs"] == "random"][0]
         print(f"  {method:7s} {param:12s} val rmse {val_r:.4f}  ({sec:.0f}s)", flush=True)
-        if not args.skip_clocks:
-            clk, a = clock_eval(method, param, preds, data, evals, q_idx, cols)
-            clocks.append(clk)
-            ages.append(a)
+        clk, a = clock_eval(method, param, preds, data, evals, q_idx, cols)
+        clocks.append(clk)
+        ages.append(a)
 
     res = pd.DataFrame(results)
     res.insert(0, "targets", "common" if exclude is not None else "own")
