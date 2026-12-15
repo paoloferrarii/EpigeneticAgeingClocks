@@ -13,5 +13,5 @@
 # Uso: sbatch scripts/izar_download_ewas.sh            (extra args go to download_ewas.py)
 set -e
 source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate MLproject1
+conda activate
 python -u 05_imputation/download_ewas.py "$@"
