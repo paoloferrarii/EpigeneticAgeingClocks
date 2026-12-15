@@ -12,6 +12,7 @@ __pycache__/
 data/
 results/
 logs/
+docs/superpowers/
 
 # Slurm / local job noise (keep out of git)
 *.out
