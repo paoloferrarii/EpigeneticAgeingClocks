@@ -95,6 +95,15 @@ def parse_args():
     p.add_argument("--scenarios", nargs="+", default=[],
                    help="masks.scenario_hidden names: epic 27k random10 random20 random40 random70")
     p.add_argument("--methods", nargs="+", default=METHODS, choices=METHODS)
+    p.add_argument("--with-meta", action="store_true",
+                   help="give knn / ridge / pcr the metadata as well, like the transformer runs "
+                        "(train.py, meta_drop): the metadata regression is fitted first and the "
+                        "kernel methods impute its residual, then the two parts are added back. "
+                        "mean and median are unaffected; do not combine it with --methods meta, "
+                        "which would then be fitted on its own residual")
+    p.add_argument("--components", nargs="+", type=int, default=None,
+                   help="numbers of principal components to try for pcr "
+                        f"(default: {COMPONENTS})")
     p.add_argument("--splits", nargs="+", default=["val"], choices=["val", "test"],
                    help="splits to score (val is always used for tuning); test only at the end")
     p.add_argument("--max-cpgs", type=int, default=50_000, help="random target CpGs scored, 0 = all")
@@ -300,6 +309,8 @@ def run(data, args, in_name, scen, tr, evals, exclude=None):
     tag = set_tag(in_name) if scen is None else f"{set_tag(in_name)}_{scen}"
     if exclude is not None:
         tag += "_common"
+    if args.with_meta:
+        tag += "_meta"
     vis_idx, q_idx, cols, info = select_cpgs(data, in_name, scen, args.tune_cpgs, args.max_cpgs,
                                              exclude)
     print(f"\n=== {tag}: {info} | train {len(tr)} | "
@@ -337,11 +348,37 @@ def run(data, args, in_name, scen, tr, evals, exclude=None):
     age_fill = float(np.nanmean(data.samples["age"].to_numpy(float)[tr])) / AGE_SCALE
     f_tr = meta_features(data, tr, age_fill)
     f_x = {s: meta_features(data, r, age_fill) for s, r in evals.items()}
+
+    # --with-meta: fit the metadata first, then let the kernel methods impute its residual.
+    # y_tr is residualised in place and block by block: a whole extra n_train x n_targets
+    # float32 would be 16 GB at K = 50000, and the peak is already 86 GiB.
+    meta_b = None
+    if args.with_meta:
+        if "meta" in args.methods:
+            print("  WARNING: --with-meta with --methods meta: meta would be fitted on its own "
+                  "residual and return about zero", flush=True)
+        t0 = time.time()
+        meta_b = fit_meta(f_tr, y_tr, m_tr)
+        for c in range(0, y_tr.shape[1], CHUNK):
+            sl = slice(c, c + CHUNK)
+            y_tr[:, sl] -= (f_tr @ meta_b[:, sl]).astype(np.float32)
+            y_tr[:, sl] *= m_tr[:, sl]                    # unmeasured stay exactly 0
+        print(f"  metadata fitted on {f_tr.shape[1]} features, residual taken "
+              f"in {time.time() - t0:.0f}s", flush=True)
+
+    def meta_part(s, sl=slice(None)):
+        """Metadata prediction of split s on the target columns sl (0 without --with-meta)."""
+        if meta_b is None:
+            return np.float32(0.0)
+        return (f_x[s] @ meta_b[:, sl]).astype(np.float32)
+
     print(f"  data ready in {time.time() - t_start:.0f}s", flush=True)
 
     def tune_err(pred_tune):
         return rmse_mae(pred_tune, truth["val"][:, cols["tune"]],
                         mean_q[cols["tune"]], sdz_q[cols["tune"]])[0]
+
+    mp_tune = meta_part("val", cols["tune"])        # 0.0 senza --with-meta
 
     results, tuning, spec = [], [], None
     for method in args.methods:
@@ -360,29 +397,30 @@ def run(data, args, in_name, scen, tr, evals, exclude=None):
             for k in KS:
                 if k <= n_tr:
                     pt = knn_predict(order["val"], k, y_tr[:, cols["tune"]], m_tr[:, cols["tune"]])
-                    errs[k] = tune_err(pt)
+                    errs[k] = tune_err(pt + mp_tune)
                     tuning.append({"method": method, "param": f"k={k}", "val_rmse_tune": errs[k]})
             k = pick(errs, method, "k")
             param = f"k={k}"
-            preds = {s: knn_predict(order[s], k, y_tr, m_tr) for s in evals}
+            preds = {s: knn_predict(order[s], k, y_tr, m_tr) + meta_part(s) for s in evals}
         else:                                                     # ridge, pcr
             if spec is None:
                 spec = Spectral(k_tr)
                 kv = {s: spec.project(k_x[s]) for s in evals}
                 p_tune = spec.v.T @ y_tr[:, cols["tune"]]
-            grid = LAMBDAS if method == "ridge" else COMPONENTS
+            grid = LAMBDAS if method == "ridge" else (args.components or COMPONENTS)
             name = "lambda" if method == "ridge" else "r"
             errs = {}
             for g in grid:
                 f = spec.filt(method, g)
                 if f is None:
                     continue
-                errs[g] = tune_err((kv["val"] * f) @ p_tune)
+                errs[g] = tune_err((kv["val"] * f) @ p_tune + mp_tune)
                 tuning.append({"method": method, "param": f"{name}={g}", "val_rmse_tune": errs[g]})
             g = pick(errs, method, name)
             param = f"{name}={g}"
             f = spec.filt(method, g)
-            preds = {s: (((kv[s] * f) @ spec.v.T) @ y_tr).astype(np.float32) for s in evals}
+            preds = {s: ((((kv[s] * f) @ spec.v.T) @ y_tr) + meta_part(s)).astype(np.float32)
+                     for s in evals}
         sec = time.time() - t0
         results += score_rows(method, param, preds, truth, mean_q, sdz_q, cols, sec)
         val_r = [x["rmse"] for x in results
@@ -390,6 +428,7 @@ def run(data, args, in_name, scen, tr, evals, exclude=None):
         print(f"  {method:7s} {param:12s} val rmse {val_r:.4f}  ({sec:.0f}s)", flush=True)
 
     res = pd.DataFrame(results)
+    res["with_meta"] = bool(args.with_meta)
     res.insert(0, "targets", "common" if exclude is not None else "own")
     res.insert(0, "scenario", scen or "none")
     res.insert(0, "input_set", set_tag(in_name))
