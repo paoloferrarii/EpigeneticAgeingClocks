@@ -43,9 +43,9 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from classical_baselines import (GRAM_BLOCK, rmse_mae, score_rows, select_cpgs,  # noqa: E402
-                                 set_tag, split_rows, z_block)
-from config import EWAS_BLOOD, SEED  # noqa: E402
+from classical_baselines import (GRAM_BLOCK, meta_features, rmse_mae, score_rows,  # noqa: E402
+                                 select_cpgs, set_tag, split_rows, z_block)
+from config import AGE_SCALE, EWAS_BLOOD, SEED  # noqa: E402
 from data import load_ewas_data  # noqa: E402
 from masks import scenario_hidden  # noqa: E402
 
@@ -74,6 +74,15 @@ def parse_args():
     p.add_argument("--weight-decay", type=float, default=0.0, help="AdamW weight decay (L2)")
     p.add_argument("--l1", type=float, default=0.0,
                    help="L1 on the weights: soft-threshold lr * l1 after each step")
+    p.add_argument("--norm", default="none", choices=["none", "layer", "batch"],
+                   help="normalisation after each hidden Linear: LayerNorm or BatchNorm1d. "
+                        "Needed with wide hidden layers, where training diverges without it")
+    p.add_argument("--clip-grad", type=float, default=0.0,
+                   help="clip the gradient norm to this value after backward (0 = off)")
+    p.add_argument("--with-meta", action="store_true",
+                   help="append the metadata to the visible CpGs as extra input features "
+                        "(age, age^2, age missing and the one-hot of sex / smoking / disease / "
+                        "tissue, standardised on the train split), like the transformer runs")
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--batch", type=int, default=256)
     p.add_argument("--epochs", type=int, default=200, help="maximum number of epochs")
@@ -99,11 +108,16 @@ def z_matrix(data, rows, cols, fill_missing):
     return out
 
 
-def build(n_in, n_out, hidden, dropout, input_dropout):
+def build(n_in, n_out, hidden, dropout, input_dropout, norm="none"):
     layers = [nn.Dropout(input_dropout)] if input_dropout > 0 else []
     d = n_in
     for h in hidden:
-        layers += [nn.Linear(d, h), nn.ReLU(), nn.Dropout(dropout)]
+        layers.append(nn.Linear(d, h))
+        if norm == "layer":
+            layers.append(nn.LayerNorm(h))
+        elif norm == "batch":
+            layers.append(nn.BatchNorm1d(h))
+        layers += [nn.ReLU(), nn.Dropout(dropout)]
         d = h
     out = nn.Linear(d, n_out)
     nn.init.zeros_(out.weight)          # starts from the train mean (z = 0), the mean baseline
@@ -149,6 +163,8 @@ def train(model, x_tr, y_tr, x_va, tune_err, args, dev, log):
             loss = err.square().sum() / ok.sum().clamp(min=1)
             opt.zero_grad(set_to_none=True)
             loss.backward()
+            if args.clip_grad > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), args.clip_grad)
             opt.step()
             if args.l1 > 0:
                 soft_threshold(model, args.lr * args.l1)
@@ -182,7 +198,10 @@ def run(data, args, in_name, scen, tr, evals, dev):
     hidden = [h for h in args.hidden if h > 0]
     method = "mlp" if hidden else "linear"
     config = (f"{method}_h{'-'.join(map(str, hidden)) or 0}_do{args.dropout}_ido{args.input_dropout}"
-              f"_wd{args.weight_decay}_l1{args.l1}_lr{args.lr}")
+              f"_wd{args.weight_decay}_l1{args.l1}_lr{args.lr}"
+              + (f"_norm{args.norm}" if args.norm != "none" else "")
+              + (f"_cg{args.clip_grad}" if args.clip_grad > 0 else "")
+              + ("_meta" if args.with_meta else ""))
     vis_idx, q_idx, cols, info = select_cpgs(data, in_name, scen, args.tune_cpgs, args.max_cpgs)
     print(f"\n=== {tag} | {config}: {info} | train {len(tr)} | "
           + " | ".join(f"{s} {len(r)}" for s, r in evals.items()), flush=True)
@@ -190,9 +209,30 @@ def run(data, args, in_name, scen, tr, evals, dev):
     def to_dev(a):
         return torch.from_numpy(a).to(dev)
 
-    x_tr = to_dev(z_matrix(data, tr, vis_idx, fill_missing=True))
+    # --with-meta: the metadata become extra input columns, standardised on the train split.
+    # Without standardising, one-hots (0/1) and age (about 0.5) sit next to CpG z-scores of
+    # unit sd and the first layer would barely weigh them.
+    n_meta = 0
+    if args.with_meta:
+        age_fill = float(np.nanmean(data.samples["age"].to_numpy(float)[tr])) / AGE_SCALE
+        f_tr = meta_features(data, tr, age_fill)
+        mu, sd = f_tr.mean(0), f_tr.std(0)
+        sd = np.where(sd < 1e-8, 1.0, sd)              # constant columns stay at 0
+        n_meta = f_tr.shape[1]
+        if args.input_dropout > 0:
+            print(f"  WARNING: --input-dropout {args.input_dropout} also drops the {n_meta} "
+                  "metadata columns, not only the CpGs", flush=True)
+
+    def inputs(rows):
+        z = z_matrix(data, rows, vis_idx, fill_missing=True)
+        if n_meta == 0:
+            return z
+        f = ((meta_features(data, rows, age_fill) - mu) / sd).astype(np.float16)
+        return np.concatenate([z, f], axis=1)
+
+    x_tr = to_dev(inputs(tr))
     y_tr = to_dev(z_matrix(data, tr, q_idx, fill_missing=False))
-    x_ev = {s: to_dev(z_matrix(data, r, vis_idx, fill_missing=True)) for s, r in evals.items()}
+    x_ev = {s: to_dev(inputs(r)) for s, r in evals.items()}
     truth = {s: data.X[np.ix_(r, q_idx)].astype(np.float32) for s, r in evals.items()}
     mean_q, sdz_q = data.mean[q_idx], data.sdz[q_idx]
     t_cols = cols["tune"]
@@ -201,7 +241,8 @@ def run(data, args, in_name, scen, tr, evals, dev):
         return rmse_mae(pred_val[:, t_cols], truth["val"][:, t_cols], mean_q[t_cols], sdz_q[t_cols])[0]
 
     torch.manual_seed(SEED)
-    model = build(len(vis_idx), len(q_idx), hidden, args.dropout, args.input_dropout).to(dev)
+    model = build(len(vis_idx) + n_meta, len(q_idx), hidden, args.dropout, args.input_dropout,
+                  args.norm).to(dev)
     n_par = sum(p.numel() for p in model.parameters())
     print(f"  data ready in {time.time() - t_start:.0f}s | {n_par / 1e6:.0f}M parameters "
           f"(about {16 * n_par / 2**30:.1f} GB with AdamW)", flush=True)
@@ -219,6 +260,7 @@ def run(data, args, in_name, scen, tr, evals, dev):
     res.insert(0, "scenario", scen or "none")
     res.insert(0, "input_set", set_tag(in_name))
     res.insert(2, "n_visible", len(vis_idx))
+    res["with_meta"] = bool(args.with_meta)
     res["val_rmse_tune"] = best
     res["epochs"] = best_epoch
     res["nonzero_w"] = nonzero
