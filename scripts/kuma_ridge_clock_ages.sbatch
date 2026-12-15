@@ -35,7 +35,7 @@ free -h | head -2
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || true
 
 F=data/feature_rankings_v2
-W=06_downstream/run_ridge_clock_ages_lean.py
+W=06_downstream/ops.py
 OUT=data/05_imputation/runs/_clock_ages_summary
 
 run_one() {
@@ -55,7 +55,7 @@ run_one() {
     return 0
   fi
   echo "===== lean ridge ${tag} ====="
-  python -u "$W" --input-set "$spec"
+  python -u "$W" ages --input-set "$spec"
 }
 
 run_one "tsv:$F/cluster_hybrid_complete.tsv:50000"

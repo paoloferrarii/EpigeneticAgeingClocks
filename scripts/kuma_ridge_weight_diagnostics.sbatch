@@ -30,7 +30,7 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
 echo "[job] host=$(hostname) job=${SLURM_JOB_ID:-local}"
 free -h | head -2
 
-python -u 06_downstream/ridge_weight_diagnostics.py \
+python -u 06_downstream/ops.py diag \
   --input-set tsv:data/feature_rankings_v2/cluster_hybrid_complete.tsv:50000 \
   --ablate-ks 10 100
 
