@@ -1,12 +1,12 @@
-# SCITAS — Kuma (GPU, research / labs)
+# SCITAS: Kuma (GPU, research / labs)
 
-Login: `ssh <user>@kuma.hpc.epfl.ch`  
+Login: `ssh <user>@kuma.hpc.epfl.ch` 
 Project: `/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/`
 
 **Do not run downloads / ComBat / clocks on the login node.**
 
-Kuma is for **lab / research** accounts (not the default student teaching cluster).  
-**You must set a partition** (`h100`, `l40s`, or `mig`) — there is no default.
+Kuma is for **lab / research** accounts (not the default student teaching cluster). 
+**You must set a partition** (`h100`, `l40s`, or `mig`) - there is no default.
 
 ## Data download (no GPU needed)
 
@@ -50,5 +50,5 @@ Sinteract -p l40s -q debug -g gpu:1 -c 8 -m 32G -t 01:00:00
 
 ## Docs
 
-https://www.epfl.ch/research/facilities/scitas/hardware/kuma/  
+https://www.epfl.ch/research/facilities/scitas/hardware/kuma/ 
 https://scitas-doc.epfl.ch/user-guide/using-clusters/slurm-qos-partitions/
