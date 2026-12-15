@@ -243,7 +243,6 @@ def parse_args():
     p.add_argument("--tune-cpgs", type=int, default=5_000, help="as baselines.py")
     p.add_argument("--max-samples", type=int, default=0, help="first N samples per split (tests)")
     p.add_argument("--batch", type=int, default=8)
-    p.add_argument("--skip-clocks", action="store_true", help="no clock ages (quick tests)")
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
     return p.parse_args()
 
@@ -378,14 +377,13 @@ def main():
             args.out_dir / f"runs_check_{run}.csv", index=False)
         print(res.pivot_table(index=["method", "targets"], columns=["eval_set", "cpgs"],
                               values="rmse", sort=False).round(4).to_string())
-        if not args.skip_clocks:
-            q_idx, cols = tasks["own"]
-            clk, ages = clock_eval(method, param, task_preds["own"], data, evals, q_idx, cols)
-            clk.insert(0, "input_set", set_tag(spec))
-            clk.insert(0, "run", run)
-            clk.to_csv(args.out_dir / f"runs_{run}_clocks.csv", index=False)
-            ages.to_csv(args.out_dir / f"runs_{run}_clock_ages.csv")
-            print(clk.drop(columns=["run", "input_set", "method", "param"]).round(3).to_string(index=False))
+        q_idx, cols = tasks["own"]
+        clk, ages = clock_eval(method, param, task_preds["own"], data, evals, q_idx, cols)
+        clk.insert(0, "input_set", set_tag(spec))
+        clk.insert(0, "run", run)
+        clk.to_csv(args.out_dir / f"runs_{run}_clocks.csv", index=False)
+        ages.to_csv(args.out_dir / f"runs_{run}_clock_ages.csv")
+        print(clk.drop(columns=["run", "input_set", "method", "param"]).round(3).to_string(index=False))
         print(f"  {run} done in {time.time() - t0:.0f}s", flush=True)
         del model
         if dev.type == "cuda":
