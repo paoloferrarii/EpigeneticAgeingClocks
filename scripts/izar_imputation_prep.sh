@@ -8,10 +8,9 @@
 #SBATCH --time=06:00:00
 #SBATCH --output=%x-%j.out
 
-# Annotations (needs internet) + dataset build for the CpG imputer.
+# Annotations (needs internet) for the CpG imputer.
 # Uso: sbatch scripts/izar_imputation_prep.sh
 set -e
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate MLproject1
 python -u 05_imputation/download_annotation.py
-python -u 05_imputation/build_dataset.py

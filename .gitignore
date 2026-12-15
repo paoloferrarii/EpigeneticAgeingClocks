@@ -13,3 +13,22 @@ data/
 results/
 logs/
 docs/superpowers/
+
+# Slurm / local job noise (keep out of git)
+*.out
+/*.log
+dl*.log
+ewas-*.out
+ewas-*.log
+imp-train-*.out
+download-raw-*.out
+std-cpg-*.out
+
+# Local TeX / matplotlib caches under docs/report
+docs/report/__pycache__/
+docs/report/*.aux
+docs/report/*.bbl
+docs/report/*.blg
+docs/report/*.log
+docs/report/*.out
+docs/report/*.synctex.gz

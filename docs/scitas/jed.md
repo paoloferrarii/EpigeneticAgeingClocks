@@ -1,6 +1,6 @@
-# SCITAS — Jed (CPU)
+# SCITAS: Jed (CPU)
 
-Login: `ssh <user>@jed.hpc.epfl.ch`  
+Login: `ssh <user>@jed.hpc.epfl.ch` 
 Project: `/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/`
 
 **Do not run downloads / ComBat / clocks on the login node.**
@@ -33,5 +33,5 @@ cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 
 ## Docs
 
-https://scitas-doc.epfl.ch/user-guide/using-clusters/running-jobs/  
+https://scitas-doc.epfl.ch/user-guide/using-clusters/running-jobs/ 
 https://scitas-doc.epfl.ch/user-guide/using-clusters/slurm-qos-partitions/

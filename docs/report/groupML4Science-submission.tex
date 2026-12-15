@@ -1,0 +1,509 @@
+\documentclass[10pt,conference,compsocconf]{IEEEtran}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{hyperref}
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Reconstructing Dense DNA Methylation from Sparse CpG Panels
+for Epigenetic Clocks}
+
+\author{
+ \IEEEauthorblockN{Tommaso Sommaruga, Francesco Foglia, Paolo Ferrari}
+ \IEEEauthorblockA{EPFL / CS-433 ML4Science\\
+ \textit{tommaso.sommaruga@epfl.ch},
+ \textit{francesco.foglia@epfl.ch},
+ \textit{paolo.ferrari@epfl.ch}\\
+ Fellay Lab (Barry Ryan)}
+}
+
+\maketitle
+
+\begin{abstract}
+Epigenetic clocks need dozens to hundreds of CpG sites, yet cheap or
+cross-array assays often measure only a sparse panel.
+We ask whether a clock-agnostic panel of 25k-100k CpGs can reconstruct
+the rest of a blood 450K methylome well enough for downstream clocks.
+On a multi-cohort validation set ($n{=}1249$), ridge and PCR beat a
+masked transformer ($d{=}32$): mean beta RMSE $0.028$ vs.\ $0.034$ on
+matched random targets.
+Panel choice barely moves error ($\Delta$RMSE $\le 0.0012$), and raising
+$K$ from 25k to 100k helps only 2-4\%.
+Separately, missing-CpG clock policies can silently change ages:
+\texttt{fail} returns $n{=}0$ on EPIC GSE157131 while knn/median still
+score, and zero-fill inflates Hannum MAE to $14.9$\,y vs.\
+$\sim\!4.05$\,y for packaged median.
+Closed-loop ages after ridge stay within $\sim\!2$-$4$\,y of the
+complete-matrix clock; the neural imputer drifts by $\sim\!9$-$12$\,y.
+We recommend linear imputers plus mandatory coverage and policy
+disclosure.
+\end{abstract}
+
+\section{Introduction}
+
+Dense Illumina arrays remain costly for large cohorts, and EPIC vs.\ 450K
+probe differences leave clock CpGs missing on one array or the
+other~\cite{Zhou2017}.
+Popular clocks such as Horvath~\cite{Horvath2013}, Hannum~\cite{Hannum2013},
+PhenoAge~\cite{Levine2018}, and GrimAge~\cite{Lu2019} assume their
+features are present.
+In practice, software often fills gaps quietly.
+Undisclosed fills can look like valid ages even when coverage is poor.
+
+A natural alternative to buying denser arrays is to measure a sparse,
+clock-agnostic panel, reconstruct the unmeasured CpGs, and only then
+score clocks under a named missingness policy (Fig.~\ref{fig:pipeline}).
+The reconstruction step must be fair across panel lists and sizes, and
+the clock step must refuse or disclose when required sites are absent.
+We care about two questions that are easy to conflate: (i)~how well a
+panel predicts held-out betas, and (ii)~whether a packaged clock age is
+trustworthy when some of its sites are missing.
+
+We study that two-stage path on multi-cohort blood methylation.
+Contributions:
+\begin{enumerate}
+\item A multi-cohort blood imputation benchmark with a matched-target
+ protocol so list and $K$ comparisons are fair.
+\item Under that protocol, ridge and PCR beat KNN and a masked attention
+ imputer ($d{=}32$).
+\item A ranking of 16 panel methods; primary list
+ \texttt{cluster\_hybrid\_complete} at $K\in\{25\text{k},50\text{k},100\text{k}\}$.
+\item Clock evaluation: coverage warnings, policy effects, closed-loop
+ ages after reconstruction, and a named-policy RA AgeAccel association
+ (not mortality).
+\end{enumerate}
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_pipeline.pdf}
+ \caption{Pipeline: select a clock-agnostic measured panel, reconstruct
+ unmeasured CpGs with a linear or neural imputer, then score clocks
+ under a named missing-CpG policy.}
+ \label{fig:pipeline}
+\end{figure}
+
+\section{Related Work}
+
+Horvath and Hannum clocks estimate chronological age from methylation;
+PhenoAge and GrimAge target phenotypic aging and mortality
+proxies~\cite{Horvath2013,Hannum2013,Levine2018,Lu2019}.
+We run clocks through pyaging~\cite{deLimaCamillo2024}, which makes it
+easy to swap policies but does not by itself enforce coverage honesty.
+Probe annotation and array differences follow Zhou et
+al.~\cite{Zhou2017}.
+Classical microarray imputation (KNN, mean) is long
+standing~\cite{Troyanskaya2001}; ridge~\cite{Hoerl1970} and PCR are
+standard linear shrinkage tools~\cite{Hastie2009}.
+Our setting differs from typical gene-expression KNN imputation: the
+feature dimension is hundreds of thousands of CpGs, the signal is often
+approximately linear after $z$-scaling, and the downstream consumer is a
+fixed linear clock rather than a new classifier.
+We do not claim a new clock; we compare reconstructors under honest
+coverage rules.
+
+\section{Methods}
+
+\subsection{Data and splits}
+GEO blood 450K and EPIC cohorts are standardized into an EWAS-style
+methylation matrix with age, sex, disease, and smoking metadata.
+Feature selection and imputation training use roughly 10k samples and
+about 324k candidate CpGs after annotation masks~\cite{Zhou2017}
+(cross-reactive and SNP-overlapping probes removed where annotated).
+Each GSE is split randomly into roughly 80\,\% / 10\,\% / 10\,\%
+train / validation / test ($n{=}1249$ val and $n{=}1249$ test); panel
+choice and imputer hyperparameters use the within-GSE validation split,
+not held-out cohorts.
+Input CpG lists are chosen without looking at clock coefficients, so
+panels stay clock-agnostic: a panel that secretly includes Hannum sites
+would make clock-CpG reconstruction look easier than a true sparse assay.
+
+\subsection{Clock-agnostic panels}
+We rank CpGs with 16 methods spanning clustering, SVD/QR, mutual-information
+MRMR, variance, and hybrids of those ideas.
+The primary list is \texttt{cluster\_hybrid\_complete}: SVD defines
+macro-clusters of correlated sites, then complete-linkage picks
+representatives inside each cluster.
+The rationale is coverage of the methylome's correlation structure
+rather than maximizing marginal variance alone; correlated blocks that
+never appear in the measured panel are hard for any linear imputer to
+recover.
+Contrasts include \texttt{svd\_qr} (orthogonal low-rank probes),
+\texttt{mi\_mrmr\_diff\_lam2.0} (redundancy-penalized mutual information),
+and \texttt{variance\_na20} (high-variance sites with a missingness
+filter).
+We evaluate panels at $K\in\{25\text{k},50\text{k},100\text{k}\}$ to test
+whether spending more assay budget on measured sites still helps once
+$K$ is already large.
+
+A cheap ridge proxy on held-out CpGs selects the operating list before
+the full matched-target sweep.
+At $K{=}50$k, \texttt{cluster\_hybrid\_complete} has the best
+\texttt{val\_z\_mse} among the main lists ($0.2750$;
+Table~\ref{tab:panels}).
+Fig.~\ref{fig:proxy} shows the same contrasts under the selection metric
+val $z$-MSE across $K$; we keep that list as primary for downstream
+reporting, while still averaging reconstruction metrics over the four
+contrasts so list choice is not confounded with model choice.
+
+\subsection{Imputers}
+Visible panel CpGs predict the rest of the 450K universe.
+Classical baselines are train-mean, train-median, meta-only (age, sex,
+smoking, and related covariates without panel CpGs), KNN, ridge, and PCR.
+KNN, ridge, and PCR use only the measured panel: they do not see
+chronological age or other sample metadata.
+Hyperparameters (KNN $k$, ridge $\lambda$, PCR components) are chosen on
+validation by a small grid over a disjoint 5k-CpG tuning set, separate
+from the evaluation targets, so we do not tune on the reported RMSE cells.
+For ridge, $\lambda$ is selected among
+$\{10^{-4},10^{-3},10^{-2},10^{-1},1,10\}$ on that held-aside tuning set.
+
+We also train Architecture~B: a masked encoder-decoder with local
+group attention over CpG blocks and global attention over
+group/metadata tokens ($d{=}32$, checkpoint \texttt{best.pt}).
+Unlike the linear panel imputers, the neural model can use age and other
+metadata (randomly dropped in training).
+Training uses random masking of input sites; at evaluation time the
+full panel is visible and the model fills the held-out targets.
+The neural design is meant to capture residual nonlinear structure that
+ridge cannot; empirically that gap does not appear, even though ridge
+never sees chronological age.
+An elastic-net linear network (no hidden layer, L1 weight) is checked
+on 5k shared targets and tracks ridge within about 1-3\%, which
+supports treating a regularized linear map as the practical default.
+
+\subsection{Matched-target protocol}
+List-specific ``own'' targets reward lists that keep hard CpGs in the
+measured panel and leave easy sites to predict.
+That makes cross-list comparisons misleading: a variance list can look
+strong simply because high-variance sites stay visible.
+We therefore evaluate on \emph{comuni} targets: 50k random CpGs drawn
+from the 252{,}615 sites that are never used as input in any compared
+configuration (the four lists $\times$ three $K$ values, plus a
+reference top-50k list), plus 298 clock CpGs shared by Horvath, Hannum,
+and PhenoAge.
+Every method therefore predicts the same cells.
+Metric: beta RMSE and MAE on measured cells only; predictions are
+clipped to $[0,1]$.
+We report means over the four lists unless a claim is list-specific.
+Side tables with ``own'' targets are kept for debugging but are not used
+for the main ranking.
+
+\subsection{Clock evaluation}
+We score chronological MAE, Pearson correlation, and bias on GSE40279
+as a sanity check for packaged clocks when coverage is complete.
+Coverage labels per clock$\times$GSE mark \texttt{ok} vs.\ \texttt{warn}
+when required CpGs are absent (typical for EPIC vs.\ 450K gaps).
+Missing-site policies are \texttt{fail}, \texttt{knn}, \texttt{median},
+and \texttt{drop}.
+We treat \texttt{fail} as the scientific default when coverage is bad:
+either refuse the score or disclose the fill.
+Continuing with knn/median is allowed only as a named sensitivity check.
+Incomplete-feature fills on EPIC GSE157131 contrast packaged median,
+donor median, and zero.
+Disease AgeAccel on RA GSE42861 uses
+AgeAccel $\sim$ disease $+$ age under policy \texttt{knn}, reported as
+cross-sectional association only.
+We also score the same regression on a matched subset after ridge
+reconstruction of clock CpGs from a 50k panel.
+Closed-loop clock(true) vs.\ clock(recon) ages on the EWAS test set
+($n{=}1249$) report \texttt{mae\_vs\_complete} and AgeAccel correlation
+for Horvath, Hannum, and PhenoAge after panel$+$impute.
+
+\section{Results}
+
+\subsection{Reconstruction}
+Table~\ref{tab:recon} reports mean beta RMSE over the four lists on
+comuni random targets ($n{=}1249$).
+Ridge reaches $0.0285$ / $0.0283$ / $0.0278$ at 25k / 50k / 100k.
+PCR is close behind ($0.0290$ / $0.0285$ / $0.0280$) on the same sweep.
+The neural model sits at $0.0343$ / $0.0340$ / $0.0334$, about 20\%
+worse at every $K$.
+KNN is near $0.0316$; meta-only is $0.0348$; train mean is $0.0389$.
+Raising $K$ from 25k to 100k improves ridge by only 2-4\% and the
+neural model by 2-3\%.
+Changing the input list moves RMSE by at most $\sim\!0.0012$ under
+matched targets, so method choice dominates panel choice.
+On clock CpGs the picture is the same ordering with smaller absolute
+error: ridge RMSE $0.016$-$0.017$, neural $0.021$-$0.023$
+(close to meta-only at $0.0227$).
+
+\begin{table}[t]
+\centering
+\caption{Matched comuni random-target beta RMSE (mean over 4 lists,
+ val $n{=}1249$). Lower is better.}
+\label{tab:recon}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Method & 25k & 50k & 100k \\
+\midrule
+Ridge & 0.0285 & 0.0283 & 0.0278 \\
+PCR & 0.0290 & 0.0285 & 0.0280 \\
+KNN & 0.0316 & 0.0316 & 0.0312 \\
+Neural $d{=}32$ & 0.0343 & 0.0340 & 0.0334 \\
+Meta-only & \multicolumn{3}{c}{0.0348 (no panel)} \\
+Train mean & \multicolumn{3}{c}{0.0389 (no panel)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Feature-list ridge proxy at $K{=}50$k (selected rows;
+ lower \texttt{val\_z\_mse} better).}
+\label{tab:panels}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Method & \texttt{val\_z\_mse} & val $\beta$-RMSE \\
+\midrule
+\texttt{cluster\_hybrid\_complete} & 0.2750 & 0.0313 \\
+\texttt{svd\_qr} & 0.2784 & 0.0318 \\
+\texttt{mi\_mrmr\_diff\_lam2.0} & 0.3062 & 0.0334 \\
+\texttt{variance\_na20} & 0.3276 & 0.0291 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_model_comparison.pdf}
+ \caption{Mean comuni random beta RMSE vs.\ panel size $K$ for ridge,
+ KNN, neural ($d{=}32$), and meta-only. Larger $K$ helps little;
+ ridge stays ahead.}
+ \label{fig:models}
+\end{figure}
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_proxy_ranking.pdf}
+  \caption{Ridge proxy ranking of panel methods vs.\ panel size $K$
+    (val $z$-MSE; lower is better; selection metric). Primary list
+    \texttt{cluster\_hybrid\_complete} is best at $K{=}50$k and stays
+    competitive across $K$.}
+  \label{fig:proxy}
+\end{figure}
+
+Figure~\ref{fig:models} summarizes the $K$ sweep; Fig.~\ref{fig:proxy}
+shows the ridge-proxy $z$-MSE curves across $K$.
+We keep \texttt{cluster\_hybrid\_complete} as primary because it wins
+\texttt{val\_z\_mse} at $K{=}50$k (Table~\ref{tab:panels}) and stays
+competitive under matched targets.
+Matched targets matter: without them, a list can look better by
+measuring hard sites and predicting easy ones (``own''-target tables
+inflate gaps between lists; variance lists in particular benefit).
+Ridge is preferred for downstream use because it is strongest on beta
+RMSE, needs only a small validation grid for $\lambda$, and is cheap to
+refit when the panel changes.
+PCR nearly matches ridge, so the win is about linear shrinkage, not a
+ridge-specific trick.
+That ridge and PCR match the neural imputer without using chronological
+age is a practical advantage, not a handicap.
+Width and training length do not close the gap: $d{=}16$, $d{=}32$, and
+$d{=}64$ give comparable val RMSE, and runs whose best checkpoint falls
+near 30k steps do no better than $d{=}32$ stops around 10k.
+Elastic net matching ridge on 5k targets suggests that a linear map
+is already near the ceiling of what these panels explain in beta space.
+In short: spend effort on the imputer and on coverage honesty, not on
+chasing a slightly better panel ranking at fixed $K$.
+
+\subsection{Clock sanity and missing-CpG policy}
+On GSE40279, Horvath MAE is $4.77$\,y ($r{=}0.92$) and Hannum MAE is
+$5.51$\,y ($r{=}0.95$) vs.\ chronological age
+(Table~\ref{tab:clock}).
+EPIC GSE157131 carries coverage \texttt{warn} for Hannum and Horvath.
+Under \texttt{fail}, scoring returns $n{=}0$; knn/median still yield
+ages, so a silent fill can hide a coverage failure.
+Zero-fill on GSE157131 pushes Hannum MAE to $14.9$\,y vs.\
+$\sim\!4.05$\,y for packaged median (Fig.~\ref{fig:clock}).
+
+\begin{table}[t]
+\centering
+\caption{Clock policy, closed-loop ages, and RA AgeAccel.}
+\label{tab:clock}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+Setting & Clock & Value & $n$ \\
+\midrule
+GSE40279 chrono.\ MAE & Horvath & $4.77$\,y & 656 \\
+GSE40279 chrono.\ MAE & Hannum & $5.51$\,y & 656 \\
+GSE157131 \texttt{fail} & Hannum/Horvath & n/a & 0 \\
+GSE157131 zero-fill MAE & Hannum & $14.9$\,y & 946 \\
+Ridge ages vs complete & Horvath & $2.89$\,y & 1249 \\
+Neural ages vs complete & Horvath & $13.1$\,y & 1249 \\
+GSE42861 knn $\beta_{\mathrm{dis}}$ & PhenoAge & $+2.69$ & 689 \\
+Matched complete $\beta_{\mathrm{dis}}$ & PhenoAge & $+2.53$ & 412 \\
+Ridge recon $\beta_{\mathrm{dis}}$ & PhenoAge & $+2.42$ & 412 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=0.98\columnwidth]{figures/fig_clock_incomplete_fills.pdf}
+ \caption{Incomplete-feature fills on GSE157131: zero-fill vs.\
+ packaged/donor median MAE for Hannum and Horvath. Zero-fill is not
+ a harmless default.}
+ \label{fig:clock}
+\end{figure}
+
+\subsection{Closed-loop ages after reconstruction}
+Beta RMSE alone does not prove that packaged ages survive imputation.
+On the EWAS test set ($n{=}1249$) we hide non-panel CpGs, reconstruct,
+and compare clock(recon) to clock(complete).
+With the primary 50k panel, ridge keeps Horvath / Hannum / PhenoAge
+within $2.89$ / $2.74$ / $3.85$\,y of the complete-matrix ages
+($r_{\mathrm{AgeAccel}}{=}0.88$-$0.93$).
+Mean over the four lists is $2.46$ / $2.26$ / $3.28$\,y for ridge vs.\
+$9.52$ / $8.88$ / $11.75$\,y for the neural imputer
+(Table~\ref{tab:clock} shows Horvath as a highlight).
+Neural drift exceeds the clocks' own chronological MAE on the complete
+matrix, so middling beta error would have overstated readiness for
+ageing studies.
+The best ridge list on ages is \texttt{mi\_mrmr\_diff\_lam2.0}
+($1.98$ / $1.71$ / $2.72$\,y), which again shows that panel choice can
+matter for years even when matched beta RMSE barely moves.
+
+\subsection{Disease AgeAccel after reconstruction}
+On RA GSE42861 under \texttt{knn}, PhenoAge disease AgeAccel is
+$+2.69$\,y ($n{=}689$).
+On the matched EWAS-overlapping subset ($n{=}412$), the coefficient is
+$+2.53$ on complete betas and $+2.42$ after ridge from the 50k
+\texttt{cluster\_hybrid\_complete} panel, so sign and scale survive.
+We report these as cross-sectional associations under a named policy,
+not as clinical risk scores and not as mortality prediction.
+
+\section{Discussion and Conclusion}
+
+When $p$ is huge and methylation is roughly linear in $z$-space, a
+regularized linear map is hard to beat with a small transformer.
+Larger panels help little once $K$ is already tens of thousands, so
+$K{\approx}50$k is a practical operating point under our matched
+protocol.
+Clustering as the primary list is a coverage prior: under matched
+targets the lists are nearly tied.
+Preferring ridge follows the observed ranking on both beta RMSE and
+closed-loop ages, plus fast refits and a cheap validation grid for
+$\lambda$.
+Preferring \texttt{fail} for bad coverage is operational: knn/median
+are sensitivity tools only when named.
+Closed-loop ages and matched disease AgeAccel strengthen that story
+without turning \texttt{mae\_vs\_complete} into a mortality claim.
+Recovered primal panel weights for dual-kernel ridge on clock targets
+are diffuse (top 1000 CpGs $\approx 2.8\%$ of L1 mass), yet query-side
+ablation ranks signal: zeroing the top 100 panel sites raises mean
+\texttt{mae\_vs\_complete} by $\approx 0.77$\,y vs.\ $\approx 0.01$\,y
+for 100 random sites (Appendix Fig.~\ref{fig:ridgew}).
+The map is not top-10 dominated, but ranked panel sites still matter
+more than matched random knockouts.
+
+Limitations: HELDOUT GSE unset; no mortality endpoints; GSE40279 is not
+an independent Hannum test set; disease-after-recon uses the
+EWAS-overlapping subset ($n{=}412$), not the full knn table ($n{=}689$).
+We make no claims about insurance or clinical use.
+
+\textbf{Takeaway.} Prefer ridge/PCR over the present transformer; check
+closed-loop ages, not only beta RMSE; always report coverage and the
+missing-CpG policy; treat AgeAccel as association, not risk prediction.
+
+\clearpage
+
+\section*{Ethical risks}
+\label{sec:ethics}
+
+\textit{Situation~1 (silent or unstable epigenetic ages under missing
+CpG fills).}
+Epigenetic ages and disease AgeAccel scores can be reused outside
+research (insurance underwriting, employment screening, or over-read
+clinical notes).
+The specific risk here is not a new clock formula, but \emph{unstable
+numbers produced when missing clock CpGs are filled without disclosure}.
+Stakeholders include research participants whose GEO samples we reuse,
+patients if scores enter care pathways, clinicians who may trust a
+printed age, and insurers or employers who may treat AgeAccel as a risk
+signal.
+
+Severity is high if scores drive decisions about coverage or job
+fitness.
+Likelihood is medium for silent research reuse (packages often impute
+quietly) and lower for production decision systems today, but the
+failure mode is easy to trigger: the same beta matrix yields
+$n{=}0$ under \texttt{fail} and plausible ages under knn/median on
+EPIC GSE157131, while zero-fill raises Hannum MAE from $\sim\!4$\,y to
+$14.9$\,y.
+That gap is large enough to reverse ``younger/older than calendar age''
+stories for many individuals.
+
+We evaluate the risk with coverage/\texttt{frac\_missing} trust labels,
+policy contrasts (\texttt{fail} vs.\ continue), and incomplete-fill
+bootstraps.
+Mitigations in this project: prefer \texttt{fail} or a named, logged
+policy; attach trust labels before claiming a clock$\times$cohort
+result; report RA AgeAccel as cross-sectional association only; make
+no mortality claims; avoid releasing identifiable individual
+predictions without context; see Appendix~A / \texttt{AI\_USAGE.md}.
+These steps do not remove misuse risk, but they make silent imputation
+harder to hide.
+
+\section*{Acknowledgements}
+We thank Barry Ryan and the Fellay Lab for project guidance, and EPFL
+CS-433 staff for the ML4Science setting.
+Compute used SCITAS (Izar/Kuma).
+
+\bibliographystyle{IEEEtran}
+\bibliography{literature}
+
+\appendix
+
+\section{AI usage disclosure}
+We designed and ran the analyses ourselves.
+Claude and Cursor (Composer) helped move pilot code into reusable modules,
+Slurm wrappers, and figure scripts; we reviewed and adapted all suggestions.
+Details: \texttt{AI\_USAGE.md} in the repository.
+Authors remain responsible for the content.
+
+\section{Reproducibility notes}
+\textbf{Code URL (submission form):}
+\url{https://github.com/paoloferrarii/EpigeneticAgeingClocks}
+(pin to the final commit hash).
+
+\textbf{Figures:} \texttt{python docs/report/make\_report\_figures.py}
+
+\textbf{Clock eval / closed-loop:}
+\begin{verbatim}
+python 04_eval/run_eval.py gold --gse GSE40279 \
+ --clocks hannum horvath2013
+python 04_eval/run_eval.py policy --gse GSE157131
+# ages + disease-after-recon: 06_downstream/
+\end{verbatim}
+
+\textbf{Compile:} \texttt{tectonic groupML4Science-submission.tex}
+
+\clearpage
+\onecolumn
+\noindent{\Large\bfseries Supplementary figures}
+\vspace{0.8em}
+
+\begin{center}
+ \includegraphics[width=0.78\textwidth]{figures/fig_clock_pred_vs_age.png}\\[0.5em]
+ \captionof{figure}{Predicted vs.\ chronological age on GSE40279
+ (Horvath and Hannum sanity).
+ \label{fig:predage}}
+
+ \vspace{1.0em}
+
+ \includegraphics[width=0.95\textwidth]{figures/fig_ridge_weight_ablation.pdf}\\[0.5em]
+ \captionof{figure}{Ridge @ 50k (\texttt{cluster\_hybrid\_complete}):
+ left, cumulative primal $|w|$ L1 mass over panel CpGs for clock
+ targets; right, query-side ablation $\Delta$MAE vs.\ full panel
+ (mean over Horvath, Hannum, PhenoAge). Diffuse mass, but top-ranked
+ knockouts hurt more than matched random ones.
+ \label{fig:ridgew}}
+\end{center}
+
+\end{document}
