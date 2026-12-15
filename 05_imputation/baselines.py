@@ -67,14 +67,18 @@ from config import AGE_SCALE, EWAS_BLOOD  # noqa: E402
 from data import CAT_FIELDS, load_ewas_data  # noqa: E402
 from evaluate import (clock_eval, common_exclude, rmse_mae, score_rows, select_cpgs,  # noqa: E402
                       set_tag, split_rows, z_block)
+from kernel_ridge import CHUNK, LAMBDAS, N_LAMBDA_CPGS, Ridge, Spectral  # noqa: E402
 from masks import scenario_hidden  # noqa: E402
 
 METHODS = ["meta", "ridge"]
 KERNEL_METHODS = {"ridge"}
-LAMBDAS = [1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0, 1000.0]
 META_LAMBDA = 1.0      # small ridge penalty: keeps the per-CpG metadata fits solvable
-CHUNK = 4096           # target CpGs per block in the metadata fit
 GRAM_BLOCK = 8192      # visible CpGs per block in the kernel
+# Re-export for callers that still import from baselines (e.g. 06_downstream).
+__all__ = [
+    "CHUNK", "LAMBDAS", "N_LAMBDA_CPGS", "META_LAMBDA", "GRAM_BLOCK",
+    "Spectral", "Ridge", "gram", "meta_features", "fit_meta", "run", "main",
+]
 
 
 def parse_args():
@@ -151,24 +155,6 @@ def pick(errs, method, name):
     if len(errs) > 1 and best in (min(errs), max(errs)):
         print(f"  warning: {method} {name}={best} is at the edge of the grid", flush=True)
     return best
-
-
-class Spectral:
-    """Eigendecomposition of the train linear kernel K = Z Z^T / n_visible.
-
-    Kernel ridge is a filter on the eigenvalues s:
-    prediction = k(x) V diag(f(s)) V^T Y, with f = 1 / (s + lambda)."""
-
-    def __init__(self, k_tr):
-        s, v = np.linalg.eigh(k_tr)
-        self.s, self.v = np.clip(s, 0.0, None), v.astype(np.float32)
-
-    def project(self, k_x):
-        """k(x) V for the rows of the cross kernel k_x (n x n_train)."""
-        return k_x.astype(np.float32) @ self.v
-
-    def filt(self, lam):
-        return (1.0 / (self.s + lam)).astype(np.float32)
 
 
 # --------------------------------------------------------------------------

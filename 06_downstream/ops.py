@@ -2,6 +2,10 @@
 """Downstream ridge ops: ages | disease | diag.
 
 Same CSV outputs as before. Shared data root via paths.py / EPICLOCK_DATA.
+
+Notebooks (downstream_applications, ridge_weight_ablation) should read the
+existing CSVs under EPICLOCK_DATA / results/eval — run this module only to
+regenerate those caches after a panel/data change.
 """
 from __future__ import annotations
 
@@ -31,7 +35,7 @@ from paths import (  # noqa: E402
 
 os.environ.setdefault("EPICLOCK_DATA", str(DATA))
 
-from baselines import CHUNK, LAMBDAS, N_LAMBDA_CPGS, Ridge  # noqa: E402
+from kernel_ridge import CHUNK, LAMBDAS, N_LAMBDA_CPGS, Ridge  # noqa: E402
 from config import CLOCKS  # noqa: E402
 from data import from_z, input_set, load_ewas_data  # noqa: E402
 from evaluate import clock_ages, clock_features, corr, mae, rmse  # noqa: E402

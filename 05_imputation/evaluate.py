@@ -187,6 +187,10 @@ def mae(a, b):
     return float(np.nanmean(np.abs(a - b)))
 
 
+def rmse(a, b):
+    return float(np.sqrt(np.nanmean((a - b) ** 2)))
+
+
 def clock_eval(method, param, preds, data, evals, q_idx, cols):
     """Clock ages per split with the target clock CpGs reconstructed (cols["clock"] of q_idx)
     against the complete data. preds: split -> samples x q_idx z-scores. Only measured truth
