@@ -39,95 +39,82 @@ Can a Light Model Match a Linear Baseline?}
 
 % ===========================================================================
 \begin{abstract}
-Dense methylation arrays are expensive, so measuring a sparse CpG panel and
-reconstructing the rest is an attractive substitute. We ask how far that
-substitution can be pushed: from a measured panel of $25$k--$100$k CpGs, how
-well can the remaining sites of a 450K blood methylome be recovered? On
-$12{,}573$ EWAS blood samples we compare four panel rankings at three sizes.
-Every imputer receives the same metadata, and a metadata-only regression
-is the floor: the gain over it measures what the CpGs add. Ridge regression,
-linear but with ${\approx}22$ billion weights at $K{=}50$k, improves on it by
-${\approx}21\,\%$; a one-layer MLP of width $16$ by \tbd. Our grouped-attention transformer, $2{,}800$ times lighter
-than ridge, adds only $3\,\%$ at $K{=}50$k (beta RMSE $0.0417$ against
-$0.0340$ for ridge, mean over panels); better optimization narrows the gap
-only partially. We then read
-reconstruction through epigenetic clocks: between $K{=}25$k and $100$k beta
-RMSE improves by $16\,\%$, while the gap between clock ages on true and
-reconstructed vectors falls from $10$--$23$ to $1.6$--$8$ years.
-Reconstruction error alone is therefore a poor guide to downstream use.
+A methylation array measures, at each of several hundred thousand CpG sites,
+the fraction of methylated DNA copies (a beta value in $[0,1]$). Dense arrays
+are expensive. We ask how well the $485$k sites of the 450K array can be
+reconstructed in blood from a measured panel of $25$k--$100$k sites. On
+$12{,}573$ public samples we compare four panel rankings at three sizes and
+four imputers, all given the same metadata. A metadata-only regression is the
+information baseline; ridge regression (${\approx}22$ billion weights at
+$K{=}50$k) is the performance baseline and improves on it by
+${\approx}21\,\%$. With ${\approx}2{,}700$ times fewer weights, a one-layer
+MLP improves on it by $8$--$11\,\%$ and our grouped-attention transformer by
+$3\,\%$ at $K{=}50$k; the two light models meet only at $K{=}100$k. Read
+through epigenetic clocks, only ridge gives ages closer to the truth than the
+metadata alone, and for the transformer the clock error falls from
+$10$--$23$ to $1.6$--$8$ years between $25$k and $100$k while beta RMSE
+improves by only $16\,\%$. Reconstruction error is a poor guide to downstream
+use.
 \end{abstract}
 
 % ===========================================================================
 \section{Introduction}
 % ===========================================================================
-Our first task was to evaluate packaged epigenetic
-clocks~\cite{Horvath2013,Hannum2013,Levine2018} on public data: we
-downloaded GEO blood cohorts, standardized CpG identifiers and sample
-metadata into a common matrix, and scored the clocks through
+\textbf{Background.} A methylation array measures, at a fixed set of CpG
+sites, the fraction of methylated DNA copies (the \emph{beta value}
+$\beta \in [0,1]$); a sample is a vector of betas. \emph{Epigenetic clocks}
+are linear models that predict age from a few hundred
+CpGs~\cite{Horvath2013,Hannum2013,Levine2018}; their deviation from
+chronological age, \emph{age acceleration}, is a biomarker of ageing. Terms
+are defined in Appendix~\ref{app:terms}.
+
+We first evaluated packaged clocks on public cohorts with
 pyaging~\cite{deLimaCamillo2024}. On a complete 450K cohort they behave as
-published (Horvath MAE $4.77$ years, Hannum $5.51$ years on GSE40279), but
-on an EPIC cohort some of their CpGs are simply not measured, and the age a
-user gets depends on how the package fills them in silence
-(Sec.~\ref{sec:policy}). Dense vectors are costly to produce, and clocks
-depend on sites that a given array may not measure~\cite{Zhou2017}.
+published; on the newer EPIC array some of their CpGs are not measured, and
+the package fills them in silence (Appendix~\ref{app:policy}). Dense vectors
+are costly, and clocks depend on sites that a given array may not
+measure~\cite{Zhou2017}. A cheaper path is to measure a sparse panel and
+reconstruct the rest. We ask: \emph{what are the limits of reconstruction
+from a smaller vector?}
 
-That is where we turned to reconstruction. A cheaper path is to measure a
-sparse panel and reconstruct the rest, which raises the question we study:
-\emph{what are the limits of reconstruction from a smaller vector?}
+Two foundation models frame the problem. MethylGPT~\cite{MethylGPT2024}
+works on a fixed vocabulary of $49{,}156$ CpGs, pretrained on $154$k
+profiles: input and output share one panel. CpGPT~\cite{CpGPT2024} embeds
+each CpG from its DNA sequence and can query any locus, trained on
+${>}150$k samples. Our target is the dense output, $485{,}505$ CpGs from
+$25$k--$100$k measured sites, at a scale we can train on one GPU.
 
-Two recent foundation models frame the gap. MethylGPT~\cite{MethylGPT2024}
-embeds a fixed vocabulary of $49{,}156$ EWAS-associated CpGs and is pretrained
-on $226{,}555$ profiles ($154{,}063$ after quality control): input and output
-live on the same panel. CpGPT~\cite{CpGPT2024} represents a CpG by the
-DNA-language-model embedding of its locus plus a positional encoding, which
-lets it query arbitrary loci and impute zero-shot across platforms and
-tissues; its corpus spans over $2{,}000$ datasets and $150{,}000$ samples.
-
-Our target is the dense output: a complete $485{,}505$-CpG vector from
-$25$k--$100$k measured sites. Both reference models are trained at a scale
-we cannot reach, so this is a preliminary study on one reduced cohort. We
-take ridge regression as the baseline and ask whether much lighter models,
-trained from scratch on one GPU, can match it. All imputers receive the
-sample metadata, so a metadata-only regression tells how much of each result
-comes from the CpGs at all.
-Contributions:
+We place light models between two baselines. All imputers receive the
+sample metadata. A metadata-only regression is the \emph{information
+baseline}: it tells how much the CpGs add. Ridge regression is the
+\emph{performance baseline}: the most accurate imputer we have, with billions
+of weights. The core question is how far models of a few million parameters
+get between the two. Contributions:
 \begin{enumerate}
-\item A cleaned multi-study blood benchmark, with the quality-control step
- that made training stable.
-\item Four panel rankings $\times$ three panel sizes $\times$ four imputers
- (metadata only, ridge, a one-layer MLP and a grouped-attention transformer),
- all with the same metadata, under one protocol on the test split.
-\item A diagnosis of why the light transformer stays behind ridge, with
- single-factor ablations.
-\item Closed-loop clock evaluation showing that reconstruction error and
- downstream usability come apart.
+\item Four panel rankings $\times$ three sizes $\times$ four imputers, all
+ with the same metadata and one protocol.
+\item A diagnosis of why the light transformer stays behind ridge.
+\item A clock evaluation of all imputers, showing that reconstruction error
+ and downstream use come apart.
 \end{enumerate}
-
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_pipeline.pdf}
- \caption{Pipeline: measure a clock-agnostic panel, reconstruct the
- unmeasured CpGs, then score clocks under a named missing-CpG policy.}
- \label{fig:pipeline}
-\end{figure}
 
 % ===========================================================================
 \section{Data}
 % ===========================================================================
-Panel selection and reconstruction use the EWAS Data Hub blood
-matrix~\todo{cite EWAS Data Hub} rather than our standardized GEO cohorts,
-because the models need many more samples than the curated cohorts provide.
-The universe is the $485{,}505$ CpGs of the 450K array, sorted by chromosome
-and position. Samples are split at random $80/10/10$ into train, validation
-and test (Table~\ref{tab:data}). Clock-side policy checks
-(Sec.~\ref{sec:policy}) use the GEO cohorts, where chronological age is
-reliable.
+We use the blood samples of EWAS Data Hub~\todo{cite EWAS Data Hub}, a
+database of methylation arrays from many epigenome-wide association studies.
+The universe is the $485{,}505$ CpGs of the 450K array, sorted by genomic
+position. Samples are split at random $80/10/10$ (Table~\ref{tab:data}). The
+cohort is heterogeneous: $190$ studies, half the samples whole blood, the
+rest sorted cell types. A typical sample misses $11\,\%$ of the sites, so all
+metrics use measured values only.
 
-The cohort is heterogeneous by construction: $190$ studies, half of them with
-fewer than $20$ samples and the largest (GSE56046) with $912$; whole blood is
-just over half of the samples, the rest are sorted cell types; and a typical
-sample misses $11\,\%$ of the 450K sites. The ``true'' vector is therefore
-itself incomplete, and every metric below is computed on measured values only.
+Quality control mattered. The correlation of each sample with the cohort
+mean profile exposes two broken studies (Fig.~\ref{fig:qc}): one with
+inverted betas ($-0.99$) and one with misaligned probes (${\approx}0$). Real
+samples, even extreme ones such as sorted stem cells, sit above $0.85$.
+Before removing them, training diverged; afterwards it is stable
+(Appendix~\ref{app:qc}).
 
 \begin{table}[t]
 \centering
@@ -141,23 +128,350 @@ Samples & $12{,}573$ \\
 \quad train / val / test & $10{,}075$ / $1{,}249$ / $1{,}249$ \\
 Tissue & whole blood $6{,}660$; leukocyte $1{,}204$; monocyte $1{,}067$; PBMC $973$; CD4 T $655$; cord blood $479$; other sorted cells $1{,}535$ \\
 Disease & control $9{,}661$; $17$ diseases $2{,}912$ \\
-Age (years) & \tbd\ (median, IQR; \tbd\ missing) \\
-Sex & \tbd\ female / \tbd\ male / \tbd\ unknown \\
+Age (years) & median $49.4$, IQR $29.0$--$64.8$, range $0$--$112$; $2{,}611$ missing \\
+Sex & $5{,}689$ female / $5{,}449$ male / $1{,}435$ unknown \\
 Missing CpGs per sample & median $11.0\,\%$, 95th pct.\ $22.2\,\%$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Quality control}
-An aggregate of many studies hides aggregation errors, so we profiled every
-sample first: per-sample mean, variance and fraction of intermediate betas,
-per-CpG statistics, a per-sample $z$-MSE against the cohort profile, and a
-randomized PCA on the $10$k most variable CpGs.
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=0.72\columnwidth, trim=0 15 125 16, clip]{figures/fig_qc_before_after.pdf}
+ \caption{Correlation of each sample's betas with the cohort mean profile,
+ before cleaning. Real samples sit near $1$; the two broken studies sit at
+ $-1$ and $0$ and are dropped (dashed threshold).}
+ \label{fig:qc}
+\end{figure}
 
-The diagnostic that separates artefacts from biology is the Pearson
-correlation between a sample's betas and the cohort mean profile
-(Fig.~\ref{fig:qc}). Genuine but extreme samples (sorted CD34$+$ cells, AML,
-sorted T cells) sit at $0.85$--$0.95$; two studies sat outside any biological
+% ===========================================================================
+\section{Methods}
+% ===========================================================================
+\subsection{Panels}
+CpGs are ranked by $16$ methods (variance, clustering, SVD/QR, mutual
+information); unreliable probes~\cite{Zhou2017} go to the bottom. We keep
+four rankings: \texttt{cluster\_hybrid\_complete} (SVD clusters, then
+representatives), \texttt{svd\_qr} (orthogonal low-rank sites),
+\texttt{mi\_mrmr\_diff\_lam2.0} (mutual information with a redundancy
+penalty) and \texttt{variance\_na20} (high variance, few missing values). A
+\emph{panel} is the top $K$ CpGs of a ranking, $K \in \{25,50,100\}$k. No
+ranking uses clock information. To compare rankings before the full study,
+we used a fast proxy: a ridge regression from the panel to a sample of
+held-out CpGs, scored on validation. It ranks \texttt{cluster\_hybrid\_complete}
+first at $50$k ($z$-MSE $0.275$, against $0.278$--$0.328$ for the others).
+
+\begin{table*}[t]
+\centering
+\caption{Beta RMSE on the test split (Meta / Ridge / MLP / Ours). Within a
+ panel all methods predict the same CpGs from the same metadata. Last row:
+ mean reduction against Meta, \%, i.e.\ what the CpGs add.}
+\label{tab:recon}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}l cccc c cccc c cccc@{}}
+\toprule
+ & \multicolumn{4}{c}{$K{=}25$k} && \multicolumn{4}{c}{$K{=}50$k} && \multicolumn{4}{c}{$K{=}100$k} \\
+\cmidrule{2-5}\cmidrule{7-10}\cmidrule{12-15}
+Panel & Meta & Ridge & MLP & Ours && Meta & Ridge & MLP & Ours && Meta & Ridge & MLP & Ours \\
+\midrule
+mi-mRMR        & .0451 & \textbf{.0359} & .0395 & .0433 && .0450 & \textbf{.0356} & .0399 & .0419 && .0455 & \textbf{.0356} & .0409 & .0413 \\
+variance       & .0403 & \textbf{.0327} & .0366 & .0410 && .0375 & \textbf{.0302} & .0342 & .0362 && .0342 & \textbf{.0274} & .0322 & .0327 \\
+SVD/QR         & .0453 & \textbf{.0360} & .0408 & .0470 && .0449 & \textbf{.0352} & .0393 & .0443 && .0412 & \textbf{.0329} & .0384 & .0388 \\
+cluster-hybrid & .0437 & \textbf{.0339} & .0392 & .0433 && .0448 & \textbf{.0348} & .0390 & .0442 && .0385 & \textbf{.0292} & .0348 & .0346 \\
+\midrule
+gain over Meta, \% & -- & 20.6 & 10.5 & $-$0.1 && -- & 21.1 & 11.4 & 3.2 && -- & 21.5 & 8.1 & 7.4 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_architecture.pdf}
+ \caption{The grouped-attention imputer. The encoder reads only the measured
+ panel; the decoder spans all CpGs.}
+ \label{fig:arch}
+\end{figure}
+
+\subsection{Two baselines and the light models}
+\label{sec:roles}
+Given a panel, every other measured CpG is reconstructed. All imputers
+receive the same metadata (age, age$^2$, sex, smoking, disease, tissue;
+\emph{unknown} is its own level), so they differ only in how they use the
+CpGs. Table~\ref{tab:size} gives their roles and sizes.
+
+\textbf{Meta, the information baseline.} A per-CpG ridge regression on the
+metadata alone. It sees no CpG; any gain over Meta comes from the panel.
+
+\textbf{Ridge, the performance baseline.} Ridge~\cite{Hoerl1970} reconstructs
+the residual of Meta by kernel ridge regression on the panel (linear kernel:
+one ridge regression per target on all $K$ panel sites). $\lambda$ is chosen
+on validation over $5$k tuning CpGs that are never scored. It is the most
+accurate imputer, but has ${\approx}22$ billion weights at $K{=}50$k.
+
+\textbf{Light models, the core.} Two models of ${\approx}8$\,M parameters,
+trained from scratch on one GPU.
+The \emph{MLP} maps the panel $z$-scores and the metadata through one hidden
+layer of $16$ units (ReLU, dropout $0.2$) to all targets; AdamW, lr
+$10^{-3}$, early stopping on the tuning CpGs. At the transformer's size, it
+separates architecture from budget.
+
+The \emph{grouped-attention transformer} (Fig.~\ref{fig:arch}) rests on a
+biological assumption: nearby CpGs are informative of each other, because
+methylation is correlated over short genomic distances~\cite{Eckhardt2006,Zhang2015}.
+Full attention over $485$k CpGs is out of reach (${\approx}2.4{\cdot}10^{11}$
+pairs per layer), so attention runs inside groups of $128$ consecutive sites
+and groups exchange information through summaries. Each block applies local
+attention inside a group, global attention over group summaries and five
+metadata tokens, and cross-attention from every CpG back to the summaries;
+alternate blocks shift the groups by half. The encoder reads only the panel;
+the decoder covers all CpGs, with a \texttt{[MASK]} token where unmeasured,
+and emits one $z$-score per CpG. With $3$ encoder blocks, $1$ decoder block
+and $d{=}16$ it has $7.8$\,M parameters, mostly the per-CpG embeddings.
+Training: AdamW, batch $4$, $30$k steps, cosine schedule, squared error in
+$z$-space on the hidden measured CpGs; metadata tokens are dropped with
+probability $0.3$.
+
+\begin{table}[t]
+\centering
+\caption{Role and size of each imputer at $K{=}50$k ($435{,}505$ targets).}
+\label{tab:size}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Imputer & Role & Weights & vs Ridge \\
+\midrule
+Meta & information baseline & $19$\,M & $1/1{,}100$ \\
+Ridge & performance baseline & $21{,}800$\,M & $1$ \\
+MLP ($16$ units) & light model & $8.2$\,M & $1/2{,}700$ \\
+Ours ($d{=}16$) & light model & $7.8$\,M & $1/2{,}800$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_training_curves.pdf}
+ \caption{Validation curves of the transformer ablations
+ (mi-mRMR, $50$k) against the baseline.}
+ \label{fig:curves}
+\end{figure}
+
+\subsection{Evaluation}
+All numbers are on the test split ($1{,}249$ samples). Within a panel, all
+methods are scored on the same CpGs (the transformer also on the $5$k tuning
+CpGs, ${\approx}1\,\%$ of the targets). The metric is beta RMSE on measured
+values. Panels leave different CpGs to predict, so RMSE is not comparable
+across panels; we compare each method with Meta on the same panel. We also
+report $z$-MSE, the error after standardizing each CpG.
+
+% ===========================================================================
+\section{Results}
+% ===========================================================================
+
+\subsection{Reconstruction}
+Table~\ref{tab:recon} gives all results. Meta alone reaches
+$0.034$--$0.046$: age, sex, tissue and disease explain much of the variation.
+Ridge improves on Meta by ${\approx}21\,\%$ at every $K$. The MLP gains
+$10.5$ / $11.4$ / $8.1\,\%$ at $25$ / $50$ / $100$k, about half of ridge. The
+transformer gains $-0.1$ / $3.2$ / $7.4\,\%$: at $25$k it is worse than Meta
+on two panels. Beta RMSE favours \texttt{variance\_na20}, but in $z$-MSE it
+is the worst panel for the transformer at every $K$ ($0.571$ / $0.516$ /
+$0.479$, against $0.519$ / $0.486$ / $0.470$ for mi-mRMR): it leaves easy
+targets, not more information.
+
+\subsection{Why the transformer stays behind}
+It does not overfit: training and validation loss stay close and the curves
+flatten early (Fig.~\ref{fig:curves}). Better optimization helps most
+(${\approx}5\,\%$), a wider model ($d{=}64$) a little, and smaller groups hurt
+(Appendix~\ref{app:ablation}); none closes the gap.
+
+\begin{figure*}[t]
+ \centering
+ \includegraphics[width=\textwidth]{figures/fig_clock_methods_100k.pdf}
+ \caption{Horvath age against chronological age, test samples with known age
+ ($n{=}993$), mi-mRMR panel of $100$k sites: true vector, then the
+ reconstruction by each imputer. Dashed: identity. ``MAE vs true'': mean
+ absolute difference to the Horvath age of the true vector, on these samples.
+ The $25$k and $50$k panels are in Appendix~\ref{app:clockk}.}
+ \label{fig:clockscatter}
+\end{figure*}
+
+We think the limit is how information reaches a hidden CpG, though no
+experiment isolates it. In ridge and the MLP every panel site reaches every
+target through a weight learned for that target. In the transformer it passes
+through group summaries: means over $128$ consecutive CpGs, chosen by genomic
+position, in $16$ dimensions. In the decoder a group at $K{=}50$k holds only
+about $13$ measured sites. Much of the useful correlation in blood is between
+distant sites, driven by cell composition, while local correlation decays
+fast~\cite{Zhang2015}; position-based pooling can dilute it. Two results fit
+this: smaller groups hurt, and the MLP, at the same size, beats the
+transformer at $25$k and $50$k (mean RMSE $0.0390$ vs $0.0437$, $0.0381$ vs
+$0.0417$) but ties at $100$k, where groups hold more measured sites. Both
+stay far from ridge, which has ${\approx}2{,}800$ times more weights.
+
+\subsection{Clock ages after reconstruction}
+\label{sec:closed}
+We score each clock on the true vector and on the reconstructed one and
+report the mean absolute difference. Clock CpGs inside the panel keep their
+measured values.
+
+\begin{table}[t]
+\centering
+\caption{Horvath age difference to the true vector, years, test split
+ (Meta / Ridge / MLP / Ours). Hannum and PhenoAge give the same ordering.}
+\label{tab:clocks}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Panel & $25$k & $50$k & $100$k \\
+\midrule
+mi-mRMR        & 5.4/\textbf{4.5}/9.5/10.4  & 4.2/\textbf{3.4}/7.5/7.4   & 2.2/\textbf{1.6}/2.9/2.9 \\
+variance       & 4.7/\textbf{4.2}/8.9/10.5  & 4.1/\textbf{3.2}/6.7/6.9   & 2.1/\textbf{1.5}/2.8/2.7 \\
+SVD/QR         & 6.1/\textbf{5.2}/11.1/18.5 & 6.1/\textbf{5.0}/10.9/13.9 & 3.9/\textbf{3.1}/7.0/6.7 \\
+cl.-hybrid     & 6.1/\textbf{5.1}/10.9/15.8 & 6.1/\textbf{5.0}/10.9/17.9 & 3.5/\textbf{2.6}/5.6/5.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Clocks separate the methods more than RMSE (Table~\ref{tab:clocks}). Ridge is
+closest on every panel and at every $K$, and the only imputer better than
+Meta. Both light models are worse than Meta everywhere, for all three clocks,
+even where the MLP has lower RMSE than Meta on the clock CpGs. For the
+transformer, from $25$k to $100$k beta RMSE improves by $16\,\%$, while the
+clock error falls from $10$--$23$ to $1.6$--$8$ years: panel size matters far
+more downstream than in beta space.
+
+Fig.~\ref{fig:clockscatter} shows Horvath at $100$k. Ridge keeps the shape
+of the true cloud; the MLP and the transformer flatten it slightly, pulling
+samples towards the cohort mean. At $25$k this flattening is strong
+(Fig.~\ref{fig:clockall}). Meta's cloud is tighter than the true one, because
+the metadata include age: Meta predicts the clock CpGs of a typical sample of
+that age. The error against chronological age is therefore not a fair
+measure here; the difference to the true vector is.
+
+% ===========================================================================
+\section{Discussion}
+\label{sec:limits}
+% ===========================================================================
+\todo{turn the points below into prose.}
+
+\textbf{Conclusions.}
+\begin{itemize}
+\item The light models extract far less from the CpGs than ridge: $8$--$11\,\%$
+ (MLP) and up to $7\,\%$ (transformer) over Meta, against ${\approx}21\,\%$.
+\item At equal size the MLP beats the transformer at $25$k and $50$k: the
+ grouped design, not the budget alone, is the limit. In blood most of the
+ signal is long-range.
+\item Clock ages separate the methods more than RMSE; only ridge beats Meta.
+\end{itemize}
+
+\textbf{Limitations.}
+\begin{itemize}
+\item Age is among the inputs, so clock ages partly read it back; we compare
+ against the true vector, not chronological age.
+\item Panels were ranked with a ridge proxy, which favours linear models.
+\item Random splits by sample, not by study; one seed.
+\item Small training set: $10$k samples, less than a tenth of the ${>}150$k
+ used by MethylGPT and CpGPT; a transformer may need more data than ridge or
+ the MLP to pay off.
+\item ${\sim}7\,\%$ of sex labels are likely wrong.
+\end{itemize}
+
+\textbf{Next steps.}
+\begin{itemize}
+\item Architecture: a direct path from every panel site to every target, as
+ in the MLP, and width ($d{=}32$ improves clock ages by ${\approx}20\,\%$ at
+ $50$k with the same RMSE, Appendix~\ref{app:d32}).
+\item Learning curve: train on $25$, $50$ and $100\,\%$ of the samples to see
+ whether the gap to ridge shrinks with more data.
+\item A clock-specific reconstructor that targets only the clock CpGs and is
+ judged on clock ages.
+\item Arbitrary missingness: the transformer can fill any gap; a first try
+ gives RMSE $0.041$ on the EPIC gap and $0.052$ from the older 27K array.
+\end{itemize}
+
+% ===========================================================================
+\clearpage
+\section*{Ethical risks}
+\label{sec:ethics}
+\textit{Situation~1 (silent or unstable epigenetic ages under missing
+CpG fills).}
+Epigenetic ages and age-acceleration scores can be reused outside research
+(insurance underwriting, employment screening, or over-read clinical notes).
+The specific risk here is not a new clock formula, but \emph{unstable numbers
+produced when missing clock CpGs are filled without disclosure}.
+Stakeholders include research participants whose GEO samples we reuse,
+patients if scores enter care pathways, clinicians who may trust a printed
+age, and insurers or employers who may treat age acceleration as a risk signal.
+
+Severity is high if scores drive decisions about coverage or job fitness.
+Likelihood is medium for silent research reuse (packages often impute
+quietly) and lower for production decision systems today, but the failure
+mode is easy to trigger: the same beta matrix yields $n{=}0$ under
+\texttt{fail} and plausible ages under knn/median on EPIC GSE157131, while
+zero-fill raises Hannum MAE from $\sim\!4$\,y to $14.9$\,y. Our own results
+add a second route: reconstruction from a small panel can shift clock ages
+by more than ten years while beta RMSE looks acceptable.
+
+We evaluate the risk with coverage trust labels, policy contrasts
+(\texttt{fail} vs.\ continue), and clock ages after reconstruction. Mitigations: prefer \texttt{fail} or a named, logged policy;
+report clock ages after reconstruction next to reconstruction error; make no mortality
+claims; avoid releasing
+identifiable individual predictions without context.
+
+\section*{Acknowledgements}
+We thank Barry Ryan and the Fellay Lab for project guidance, and EPFL CS-433
+staff for the ML4Science setting. Compute used SCITAS (Izar, Kuma).
+
+\bibliographystyle{IEEEtran}
+\bibliography{literature}
+
+% ===========================================================================
+\appendices
+
+\section{Background and terms}
+\label{app:terms}
+DNA methylation is a chemical mark on DNA; in humans it
+sits mostly at CpG sites, positions where a cytosine is followed by a
+guanine. In a sample of cells each site is methylated on a fraction of the
+DNA copies, and a methylation array measures that fraction, the
+\emph{beta value} $\beta \in [0,1]$, at a fixed set of sites. The Illumina
+450K array measures about $485$k sites; its successor, EPIC, about $850$k,
+covering most but not all of them. A sample is therefore a vector of betas
+with one entry per CpG. \emph{Epigenetic clocks} are penalized linear
+regressions that predict age from the betas of a few hundred CpGs: Horvath
+($353$ CpGs, many tissues)~\cite{Horvath2013}, Hannum ($71$ CpGs,
+blood)~\cite{Hannum2013} and PhenoAge ($513$ CpGs, trained on a clinical
+estimate of biological rather than calendar age)~\cite{Levine2018}. The
+difference between clock age and chronological age, \emph{age acceleration},
+is used as a biomarker of ageing and disease risk.
+
+\textbf{Data sources.} GEO (the NCBI Gene Expression Omnibus) is the public
+repository of the studies; each study is a series with a GSE identifier.
+EWAS (epigenome-wide association studies) relate methylation to a trait;
+EWAS Data Hub collects their array data. pyaging~\cite{deLimaCamillo2024} is
+a Python package that implements the published clocks.
+
+\textbf{Samples.} Sorted cell types are one cell population isolated from
+blood before profiling (e.g.\ monocytes, CD4 T cells, CD34$+$ stem and
+progenitor cells); PBMC are peripheral blood mononuclear cells. Blood is a
+mixture of cell types with distinct methylation, and the share of each type
+varies between samples: this \emph{cell composition} moves thousands of CpGs
+together across the genome.
+
+\textbf{Probes and panels.} Cross-reactive probes also bind elsewhere in the
+genome; SNP-overlapping probes sit where a common genetic variant distorts
+the measurement. mRMR (minimum redundancy, maximum relevance) picks sites that
+are informative of the others but not of each other. The 27K array is an
+older array with ${\approx}27$k sites.
+
+\section{Quality control}
+\label{app:qc}
+An aggregate of many studies hides errors made when the data were
+assembled, so we profiled every sample before training. The diagnostic that
+separates artefacts from biology is the Pearson correlation between a
+sample's betas and the mean profile of the cohort (Fig.~\ref{fig:qc}). Genuine but extreme samples (sorted CD34$+$ stem and progenitor cells,
+acute myeloid leukaemia, sorted T cells) sit at $0.85$--$0.95$; two studies sat outside any biological
 range: GSE105420 at $-0.99$ ($10$ samples), consistent with betas stored as
 $1-\beta$, and GSE79237 at $\approx 0.003$ ($66$ samples), consistent with
 probe identifiers misaligned to values. No sample falls between $0.01$ and
@@ -167,243 +481,30 @@ This was not cosmetic. Before cleaning, training diverged to NaN after a few
 thousand steps, with loss spikes of $14$--$18$ --- what a single inverted
 sample contributes inside a batch of four ($z$-MSE ${\approx}58/4$);
 afterwards the same configuration trains stably. A known defect remains:
-PC1 of the sample PCA separates sex, and about $800$ samples ($\sim$7\,\%)
-fall on the branch opposite their recorded label. We did not correct them.
+the first principal component of the samples separates sex, and about $800$
+samples (${\sim}7\,\%$) fall on the side opposite their recorded label. We
+did not correct them.
 
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_qc_before_after.pdf}
- \caption{Quality control before cleaning. Left: correlation of each sample
- with the cohort mean profile; the two broken studies sit at $-0.99$ and
- $\approx 0$. Right: sample PCA on the $10$k most variable CpGs, dropped
- samples marked.}
- \label{fig:qc}
-\end{figure}
 
-% ===========================================================================
-\section{Methods}
-% ===========================================================================
-\subsection{Clock-agnostic panels}
-CpGs are ranked by $16$ methods spanning variance, clustering, SVD/QR and
-mutual-information mRMR; annotation masks push cross-reactive and
-SNP-overlapping probes~\cite{Zhou2017} to the bottom of every ranking. Four
-contrasting rankings carry through the comparison:
-\texttt{cluster\_hybrid\_complete} (SVD macro-clusters, then complete-linkage
-representatives), \texttt{svd\_qr} (orthogonal low-rank probes),
-\texttt{mi\_mrmr\_diff\_lam2.0} (redundancy-penalized mutual information) and
-\texttt{variance\_na20} (high-variance sites with a missingness filter). A
-\emph{panel} is the top $K$ CpGs of one ranking, $K \in \{25,50,100\}$k:
-twelve panels in all. Rankings never look at clock coefficients. A cheap
-ridge proxy on held-out CpGs selected the operating ranking before the full
-sweep: at $K{=}50$k \texttt{cluster\_hybrid\_complete} has the best proxy
-validation $z$-MSE ($0.2750$, against $0.2784$, $0.3062$ and $0.3276$).
 
-\subsection{Baseline and reference imputers}
-Given a panel, every other measured CpG is reconstructed. Every imputer
-receives the same metadata (age, age$^2$, sex, smoking, disease, tissue, with
-\emph{unknown} as a level of its own), so differences between them come from
-how they use the CpGs.
+\section{Missing-CpG policy of the clocks}
+\label{app:policy}
+Reconstruction is only half the story: the clock step must also say what it
+did when sites are absent. On GSE40279 with complete coverage, Horvath reaches
+MAE $4.77$\,y ($r{=}0.92$) and Hannum $5.51$\,y ($r{=}0.95$) against
+chronological age. When clock CpGs are missing, pyaging applies a policy:
+\texttt{fail} refuses to score, \texttt{knn} imputes them from the most
+similar samples, \texttt{median} uses a packaged reference value per CpG. On
+the EPIC cohort GSE157131 both clocks carry a coverage warning: under
+\texttt{fail} scoring returns $n{=}0$, while \texttt{knn} and \texttt{median}
+still return plausible ages --- a silent fill hides a coverage failure. Zero-filling is not a harmless default: it pushes Hannum MAE to
+$14.9$\,y against ${\approx}4.05$\,y for the packaged median.
 
-\textbf{Meta} is a per-CpG ridge regression on the metadata alone. It sees no
-CpG, so it is the floor: the gain of a method over Meta is what it extracts
-from the panel beyond the metadata.
-
-\textbf{Ridge}~\cite{Hoerl1970} first fits Meta, then reconstructs its
-residual with kernel ridge regression on the panel (linear kernel, equivalent
-to one ridge regression per target CpG on all $K$ panel sites); the two parts
-are added back. $\lambda$ is chosen on the validation split over $5$k tuning
-CpGs that are never scored.
-
-Ridge is accurate but large: its weight matrix has one row per panel CpG and
-one column per target, ${\approx}22$ billion entries at $K{=}50$k
-(Table~\ref{tab:size}). The question is how close much lighter models get.
-
-\subsection{Light models}
-\textbf{MLP.} The panel $z$-scores and the standardized metadata feed one
-hidden layer of width $16$ (ReLU, dropout $0.2$) and a linear output over all
-targets; AdamW (lr $10^{-3}$), early stopping on the validation tuning CpGs.
-With $16$ hidden units it has ${\approx}8.2$\,M parameters at $K{=}50$k,
-close to the transformer, so the pair separates architecture from budget.
-
-\textbf{Grouped-attention transformer.} Our design target was a model small
-enough to train from scratch on one GPU, so we spend capacity on structure
-rather than width (Fig.~\ref{fig:arch}). Every CpG owns one learned
-embedding; genomic position sorts the universe and cuts it into groups of
-$128$ consecutive sites that never straddle a chromosome. Each block applies
-(i)~local self-attention inside a group, (ii)~global self-attention over
-group summaries and metadata tokens, and (iii)~cross-attention from every CpG
-back to the group summaries; alternate blocks shift the groups by half a
-group. The encoder reads only the measured panel; the decoder runs over the
-whole universe, with a learned \texttt{[MASK]} token at unmeasured positions,
-and a linear head emits one $z$-score per CpG. Five metadata tokens (age, sex,
-smoking, disease, tissue) are dropped independently with probability $0.3$
-during training; at test time all metadata are given.
-
-With $3$ encoder blocks, $1$ decoder block and $d{=}16$ ($2$ heads) the model
-has $7.8$\,M parameters, dominated by the $485{,}505 \times d$ embedding
-table; $d{=}32$ ($15.6$\,M) is an ablation (Appendix~\ref{app:d32}).
-Training: AdamW (weight decay $0.05$), batch $4$, $30$k steps, cosine
-schedule with $1$k warmup, gradient clipping $1.0$, dropout $0.1$, fp16; loss
-is squared error in $z$-space over measured, non-visible CpGs. The panel is
-always visible.
-
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_architecture.pdf}
- \caption{The grouped-attention imputer. The encoder reads only the measured
- panel; the decoder spans the whole universe.}
- \label{fig:arch}
-\end{figure}
-
-\begin{table}[t]
-\centering
-\caption{Size of each imputer at $K{=}50$k ($435{,}505$ targets). All of
- them receive the metadata.}
-\label{tab:size}
-\begin{tabular}{@{}lr@{}}
-\toprule
-Imputer & Weights \\
-\midrule
-Meta (metadata only, $42$ features) & ${\approx}18$\,M \\
-Ridge (Meta + kernel ridge) & ${\approx}21{,}800$\,M \\
-MLP, one hidden layer of $16$ & ${\approx}8.2$\,M \\
-Transformer $d{=}16$ (ours) & $7.8$\,M \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{Evaluation protocol}
-All numbers are on the test split ($1{,}249$ samples). For a given panel,
-every method reconstructs every measured CpG outside it, so within a panel
-all methods are scored on the same cells; for Meta, Ridge and the MLP the
-$5$k tuning CpGs are left out (about $1\,\%$ of the targets).
-\todo{the transformer is still scored with the tuning CpGs included: rerun
-\texttt{evaluate.py} so that it uses the same cells.} The main metric is beta
-RMSE over measured cells, predictions clipped to $[0,1]$. Different panels
-leave different CpGs to predict, so beta RMSE is not comparable \emph{across}
-panels: a variance-ranked panel keeps the variable sites as input and is left
-with near-constant targets. We therefore read each panel through its gain
-over Meta, and also report $z$-MSE, which normalizes per-CpG variability.
-
-% ===========================================================================
-\section{Results}
-% ===========================================================================
-\subsection{Reconstruction from a fixed panel}
-Tables~\ref{tab:k25}--\ref{tab:k100} give one table per panel size. Within a
-row every method predicts the same cells and receives the same metadata, so
-the row answers the question directly: given this panel, how much do the
-CpGs add to the metadata, and how close does a light model get to ridge?
-
-Meta alone already reaches $0.034$--$0.046$: age, sex, tissue and disease
-explain a large share of the variation of most CpGs. Ridge goes well beyond
-it on every panel, by ${\approx}21\,\%$ on average at each $K$
-(Table~\ref{tab:gain}). \todo{MLP: running.} The
-transformer extracts little from the CpGs beyond the metadata: $-0.1\,\%$ at
-$25$k, $3.2\,\%$ at $50$k and $7.4\,\%$ at $100$k on average. At $25$k it is
-\emph{worse} than Meta on the variance and SVD/QR panels, so there its CpG
-pathway adds noise rather than signal. Its gap to ridge narrows with $K$,
-from $21$--$31\,\%$ at $25$k to $16$--$19\,\%$ at $100$k.
-
-Reading beta RMSE alone would rank \texttt{variance\_na20} first at every
-$K$. In $z$-MSE the same panel is last at every $K$ for the transformer
-($0.571$ / $0.516$ / $0.479$, against $0.519$ / $0.486$ / $0.470$ for mi-mRMR;
-Fig.~\ref{fig:reconk}): the variance panel leaves easy targets, not more
-information.
-
-\begin{table}[t]
-\centering
-\caption{Beta RMSE at $K{=}25$k, test split. Within a row all methods predict
- the same cells and receive the same metadata. Lower is better.}
-\label{tab:k25}
-\begin{tabular}{@{}lcccc@{}}
-\toprule
-Panel & Meta & Ridge & MLP & Ours \\
-\midrule
-mi-mRMR        & 0.0451 & 0.0359 & \tbd & 0.0433 \\
-variance       & 0.0403 & 0.0327 & \tbd & 0.0410 \\
-SVD/QR         & 0.0453 & 0.0360 & \tbd & 0.0470 \\
-cluster-hybrid & 0.0437 & 0.0339 & \tbd & 0.0433 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{table}[t]
-\centering
-\caption{Beta RMSE at $K{=}50$k, test split.}
-\label{tab:k50}
-\begin{tabular}{@{}lcccc@{}}
-\toprule
-Panel & Meta & Ridge & MLP & Ours \\
-\midrule
-mi-mRMR        & 0.0450 & 0.0356 & \tbd & 0.0419 \\
-variance       & 0.0375 & 0.0302 & \tbd & 0.0362 \\
-SVD/QR         & 0.0449 & 0.0352 & \tbd & 0.0443 \\
-cluster-hybrid & 0.0448 & 0.0348 & \tbd & 0.0442 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{table}[t]
-\centering
-\caption{Beta RMSE at $K{=}100$k, test split.}
-\label{tab:k100}
-\begin{tabular}{@{}lcccc@{}}
-\toprule
-Panel & Meta & Ridge & MLP & Ours \\
-\midrule
-mi-mRMR        & 0.0455 & 0.0356 & \tbd & 0.0413 \\
-variance       & 0.0342 & 0.0274 & \tbd & 0.0327 \\
-SVD/QR         & 0.0412 & 0.0329 & \tbd & 0.0388 \\
-cluster-hybrid & 0.0385 & 0.0292 & \tbd & 0.0346 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{table}[t]
-\centering
-\caption{What the CpGs add beyond the metadata: reduction of beta RMSE
- against Meta, \% (higher is better; negative = worse than metadata alone).}
-\label{tab:gain}
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lccc@{}}
-\toprule
-Panel & $25$k & $50$k & $100$k \\
- & \multicolumn{3}{c}{Ridge / MLP / Ours} \\
-\midrule
-mi-mRMR        & 20.4/\tbd/4.0     & 20.9/\tbd/6.8 & 21.8/\tbd/9.2 \\
-variance       & 18.9/\tbd/$-$1.8  & 19.5/\tbd/3.5 & 19.9/\tbd/4.5 \\
-SVD/QR         & 20.5/\tbd/$-$3.7  & 21.6/\tbd/1.4 & 20.1/\tbd/5.9 \\
-cluster-hybrid & 22.4/\tbd/1.0     & 22.3/\tbd/1.3 & 24.2/\tbd/10.2 \\
-\midrule
-mean           & 20.6/\tbd/$-$0.1  & 21.1/\tbd/3.2 & 21.5/\tbd/7.4 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_recon_vs_k.pdf}
- \caption{Transformer ($d{=}16$) by panel and size. Beta RMSE and $z$-MSE
- rank the panels differently.}
- \label{fig:reconk}
-\end{figure}
-
-\subsection{Why the transformer stays behind ridge}
-The gap is not overfitting. Training and validation loss stay close
-(training $z$-MSE $0.40$--$0.50$, validation $0.49$--$0.53$), so the model
-underfits, and all curves flatten well before $30$k steps
-(Fig.~\ref{fig:curves}).
-
-The structural reading is the path by which information reaches a hidden
-CpG. In the decoder it can draw on the visible sites inside its $128$-site
-group --- about $13$ at $K{=}50$k --- on group summaries that average $128$
-tokens of which ${\approx}90\,\%$ are \texttt{[MASK]}, and on five metadata
-tokens. Ridge and the MLP instead see all $K$ panel sites for every target,
-and much of the exploitable correlation is between distant sites
-(cell-composition signatures above all), which group summaries dilute. The
-small gain over Meta fits this reading: the metadata tokens reach every CpG
-directly, the panel only through the groups.
-
+\section{Transformer ablations}
+\label{app:ablation}
+Training and validation $z$-MSE stay close ($0.40$--$0.50$ and
+$0.49$--$0.53$) and all curves flatten well before $30$k steps
+(Fig.~\ref{fig:curves}), so the transformer underfits.
 Three single-factor runs test this on validation (Table~\ref{tab:diag}).
 Better optimization helps most (${\approx}5\,\%$), extra width a little
 (${\approx}3\,\%$), and \emph{smaller} groups hurt, so local attention is
@@ -412,13 +513,10 @@ on the same panel: optimization narrows the gap, but only by a fraction of
 it.
 
 Before scaling the full sweep to a larger model, we tested width on this one
-panel; since doubling $d$ gains about $3\,\%$ and better optimization about
-$5\,\%$, we did not rerun the grid with a larger transformer. The remaining
-gap is more likely due to how information reaches a hidden CpG, or to the
-size of our training set ($10$k samples, against over $150$k for MethylGPT
-and CpGPT), than to width alone. \todo{adapt once the MLP is in: MLP better
-than the transformer at equal size points to the architecture, MLP equal or
-worse points to data and capacity.}
+panel; since a wider model ($d{=}64$) gains about $3\,\%$ and better optimization about
+$5\,\%$, we did not rerun the grid with a larger transformer. Width alone does
+not explain the remaining gap. We cannot exclude that a larger training set
+would help; we did not measure a learning curve.
 
 \begin{table}[t]
 \centering
@@ -437,181 +535,25 @@ C: groups of $32$ & 0.0445 & 0.569 \\
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_training_curves.pdf}
- \caption{Validation curves of the ablations against the baseline.}
- \label{fig:curves}
-\end{figure}
 
-\subsection{Clock ages after reconstruction}
-\label{sec:closed}
-We score each clock twice on the test split --- on the true vector and on
-the vector whose hidden sites were reconstructed --- and report the mean
-absolute difference between the two ages. Clock CpGs inside the panel keep
-their measured values, as in a real sparse assay; where the true value is
-missing, both sides stay missing.
 
-The two views come apart for the transformer (Table~\ref{tab:clocks},
-Fig.~\ref{fig:clockk}). From $25$k to $100$k its beta RMSE improves by
-$16\,\%$ on average ($0.0437 \to 0.0369$), while the age discrepancy falls
-from $10$--$23$ to $1.6$--$8$ years and the correlation of age acceleration
-between true and reconstructed vectors rises from $-0.1$--$0.4$ to
-$0.6$--$0.96$. A panel size that looks almost irrelevant in beta space is
-decisive downstream.
-
-Fig.~\ref{fig:clockscatter} shows what this does to the clock itself.
-On the true vector Horvath reaches MAE $6.5$ years against chronological age
-($r{=}0.95$). After transformer reconstruction it degrades to $11.9$, $9.7$
-and $6.9$ years at $25$k, $50$k and $100$k ($r$ $0.78$, $0.86$, $0.94$), and
-the cloud is flattened: young samples are aged and old ones rejuvenated,
-i.e.\ reconstruction pulls every sample towards the cohort mean --- what a
-model close to Meta would do.
-
-\todo{clock ages of Meta, Ridge and the MLP (all with metadata): computed by
-\texttt{baselines.py} and \texttt{mlp.py}, not run yet. Add them to
-Table~\ref{tab:clocks} and Fig.~\ref{fig:clockscatter}, and compare the
-imputers at $K{=}50$k. On the clock CpGs themselves the transformer reaches
-beta RMSE $0.036$--$0.051$ at $50$k, against \tbd\ for Ridge, \tbd\ for the
-MLP and \tbd\ for Meta.}
-
-\begin{table}[t]
-\centering
-\caption{Clock age discrepancy against the true vector, years
- (Horvath / Hannum / PhenoAge), transformer $d{=}16$.}
-\label{tab:clocks}
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lccc@{}}
-\toprule
-Panel & $25$k & $50$k & $100$k \\
-\midrule
-mi-mRMR        & 10.4/\tbd/13.0 & 7.4/\tbd/9.2 & \textbf{2.9/\tbd/3.6} \\
-variance       & 10.5/\tbd/15.4 & 6.9/\tbd/10.6 & 2.7/\tbd/5.8 \\
-SVD/QR         & 18.5/\tbd/22.9 & 13.9/\tbd/17.5 & 6.7/\tbd/7.7 \\
-cluster-hybrid & 15.8/\tbd/20.6 & 17.9/\tbd/22.4 & 5.3/\tbd/8.1 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
+\section{Clock ages by panel size}
+\label{app:clockk}
 \begin{figure*}[t]
  \centering
  \includegraphics[width=\textwidth]{figures/fig_clock_methods.pdf}
  \caption{Horvath age against chronological age on the test samples with a
  known age ($n{=}993$). Left column: true vector. Other columns: the same
  samples after reconstructing every CpG outside the mi-mRMR panel of $25$k,
- $50$k and $100$k sites with the transformer. The dashed line is identity.
- \todo{the ridge row of this figure was made with ridge without metadata:
- remake it with the metadata versions.}}
- \label{fig:clockscatter}
+ $50$k and $100$k sites, one row per imputer (all with metadata). ``MAE vs
+ true'': mean absolute difference to the Horvath age of the true vector. The
+ dashed line is identity.}
+ \label{fig:clockall}
 \end{figure*}
 
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_clock_mae_vs_k.pdf}
- \caption{Mean absolute difference between the clock age on the true vector
- and on the reconstructed vector, by panel and size.}
- \label{fig:clockk}
-\end{figure}
 
-\subsection{Coverage and missing-CpG policy}
-\label{sec:policy}
-Reconstruction is only half the story: the clock step must also say what it
-did when sites are absent. On GSE40279 with complete coverage, Horvath reaches
-MAE $4.77$\,y ($r{=}0.92$) and Hannum $5.51$\,y ($r{=}0.95$) against
-chronological age. On EPIC GSE157131 both carry a coverage warning: under the
-\texttt{fail} policy scoring returns $n{=}0$, while \texttt{knn} and
-\texttt{median} still return plausible ages --- a silent fill hides a coverage
-failure. Zero-filling is not a harmless default: it pushes Hannum MAE to
-$14.9$\,y against ${\approx}4.05$\,y for the packaged median.
 
-Downstream associations survive reconstruction when the imputer is linear. On
-RA GSE42861 under \texttt{knn}, PhenoAge disease AgeAccel is $+2.69$\,y
-($n{=}689$); on the subset also present in the EWAS matrix ($n{=}412$) the
-coefficient is $+2.53$ on complete betas and $+2.42$ after ridge
-reconstruction from a $50$k panel, so sign and scale hold. We report this as
-a cross-sectional association only. \todo{this run used ridge without
-metadata: redo it with the metadata version, or drop it.}
 
-% ===========================================================================
-\section{Discussion}
-\label{sec:limits}
-% ===========================================================================
-\textbf{TODO --- to be written together.} Points collected so far:
-\begin{itemize}
-\item Ridge as baseline, light models against it: how close they get, and at
- what size ratio.
-\item Meta as the floor: with the same metadata everywhere, the gain over
- Meta is what each model extracts from the CpGs. Ridge takes
- ${\approx}21\,\%$ from the panel at every $K$, the MLP \tbd; the transformer
- $-0.1$ / $3.2$ / $7.4\,\%$ at $25$ / $50$ / $100$k, so most of what it
- predicts comes from the metadata at small $K$, and its clock ages are pulled
- towards the cohort mean.
-\item The goal is 450K reconstruction; clock ages are an indicator of
- downstream usefulness, and they separate methods far more than beta RMSE.
-\item Width matters more downstream than in beta space: $d{=}32$ against
- $d{=}16$ is nearly equal in beta RMSE but ${\approx}20\,\%$ better on clock
- ages at $50$k (Appendix~\ref{app:d32}).
-\item Selection bias in our own protocol: panels were ranked with a ridge
- proxy, which favours linear reconstructors by construction, and the panel
- chosen that way (\texttt{cluster\_hybrid\_complete}) is the weakest on
- clock ages at $25$k and $50$k.
-\item Limits: splits by sample, not by study (optimistic for all methods);
- one seed per configuration; ${\sim}7\,\%$ of sex labels likely wrong; no
- mortality endpoints; GSE40279 not independent for Hannum.
-\item Future work, two directions: (i)~a deeper hyperparameter and
- architecture study of the light models; (ii)~a clock-oriented study of
- reconstruction \todo{Paolo's ideas}.
-\end{itemize}
-
-\textbf{Arbitrary missingness.} Because the transformer encodes only the
-visible tokens, the same architecture can also be trained with random
-hidden masks over the whole 450K (an EPIC gap, a 27K gap or a random
-fraction) and then fill any missing pattern. We tried this to see how far
-the design stretches: with $20$ to $90\,\%$ of the CpGs hidden at random,
-beta RMSE rises from $0.0435$ to $0.0502$; filling the EPIC gap gives
-$0.0408$ and recovering 450K from the 27K array $0.0520$. Our analysis
-focuses on fixed panels, where every method can be compared on the same
-cells; we leave this setting to future work.
-
-% ===========================================================================
-\clearpage
-\section*{Ethical risks}
-\label{sec:ethics}
-\textit{Situation~1 (silent or unstable epigenetic ages under missing
-CpG fills).}
-Epigenetic ages and disease AgeAccel scores can be reused outside research
-(insurance underwriting, employment screening, or over-read clinical notes).
-The specific risk here is not a new clock formula, but \emph{unstable numbers
-produced when missing clock CpGs are filled without disclosure}.
-Stakeholders include research participants whose GEO samples we reuse,
-patients if scores enter care pathways, clinicians who may trust a printed
-age, and insurers or employers who may treat AgeAccel as a risk signal.
-
-Severity is high if scores drive decisions about coverage or job fitness.
-Likelihood is medium for silent research reuse (packages often impute
-quietly) and lower for production decision systems today, but the failure
-mode is easy to trigger: the same beta matrix yields $n{=}0$ under
-\texttt{fail} and plausible ages under knn/median on EPIC GSE157131, while
-zero-fill raises Hannum MAE from $\sim\!4$\,y to $14.9$\,y. Our own results
-add a second route: reconstruction from a small panel can shift clock ages
-by more than ten years while beta RMSE looks acceptable.
-
-We evaluate the risk with coverage trust labels, policy contrasts
-(\texttt{fail} vs.\ continue), and closed-loop clock ages after
-reconstruction. Mitigations: prefer \texttt{fail} or a named, logged policy;
-report closed-loop ages next to reconstruction error; report RA AgeAccel as
-cross-sectional association only; make no mortality claims; avoid releasing
-identifiable individual predictions without context.
-
-\section*{Acknowledgements}
-We thank Barry Ryan and the Fellay Lab for project guidance, and EPFL CS-433
-staff for the ML4Science setting. Compute used SCITAS (Izar, Kuma).
-
-\bibliographystyle{IEEEtran}
-\bibliography{literature}
-
-% ===========================================================================
-\appendix
 
 \section{AI usage disclosure}
 We designed and ran the analyses ourselves. Claude and Cursor (Composer)
@@ -623,29 +565,29 @@ content.
 \section{Width ablation: $d{=}32$}
 \label{app:d32}
 Same training and evaluation as the main text, embedding width $32$
-($15.6$\,M parameters). Beta RMSE / $z$-MSE on test; clock discrepancy at
-$50$k (Horvath / Hannum / PhenoAge, years).
+($15.6$\,M parameters). Beta RMSE / $z$-MSE on test.
 
 \begin{table*}[h]
 \centering
 \caption{Transformer $d{=}32$, test split.}
 \label{tab:d32}
 \setlength{\tabcolsep}{6pt}
-\begin{tabular}{@{}lcccc@{}}
+\begin{tabular}{@{}lccc@{}}
 \toprule
-Panel & $25$k & $50$k & $100$k & clocks, $50$k \\
+Panel & $25$k & $50$k & $100$k \\
 \midrule
-mi-mRMR        & 0.0424/0.491 & 0.0408/0.466 & 0.0419/0.474 & 7.3/\tbd/8.2 \\
-variance       & 0.0396/0.536 & 0.0362/0.511 & 0.0329/0.475 & 7.5/\tbd/10.7 \\
-SVD/QR         & 0.0453/0.521 & 0.0435/0.493 & 0.0390/0.468 & 10.2/\tbd/12.1 \\
-cluster-hybrid & 0.0407/0.479 & 0.0441/0.497 & 0.0359/0.456 & 13.1/\tbd/16.1 \\
+mi-mRMR        & 0.0424/0.491 & 0.0408/0.466 & 0.0419/0.474 \\
+variance       & 0.0396/0.536 & 0.0362/0.511 & 0.0329/0.475 \\
+SVD/QR         & 0.0453/0.521 & 0.0435/0.493 & 0.0390/0.468 \\
+cluster-hybrid & 0.0407/0.479 & 0.0441/0.497 & 0.0359/0.456 \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
 Against $d{=}16$, beta RMSE moves by less than $0.003$ in every cell, while
-the mean clock discrepancy at $50$k drops from $11.6$ / $11.1$ / $14.9$ to
-$9.5$ / $8.9$ / $11.8$ years.
+the mean clock discrepancy at $50$k (Horvath / Hannum / PhenoAge, over the
+four panels) drops from $11.6$ / $11.1$ / $14.9$ to $9.5$ / $8.9$ / $11.8$
+years.
 
 \section{Reproducibility}
 Code: \url{https://github.com/paoloferrarii/EpigeneticAgeingClocks}
