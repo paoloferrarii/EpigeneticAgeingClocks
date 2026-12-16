@@ -1,60 +1,68 @@
 # CpG imputation (architecture B)
 
-Reconstruct missing CpGs (a whole CpG absent, like on another array) from the other CpGs and
-the metadata (age, sex, smoking), then check what the reconstruction does to the clocks.
+Reconstruct the CpGs of the 450K array from a smaller measured panel and the metadata (age,
+sex, smoking, disease, tissue), then check what the reconstruction does to the clocks.
 
-- **Input**: the CpGs of an input set, size configurable (`config.INPUT_SETS`: all, prefiltered,
-  top 300K / 150K / 50K by variance). Hidden CpGs are left out of the encoder.
+- **Input**: the panel, i.e. the first K CpGs of a ranking written by `feature_selection/`.
 - **Output**: any CpG of the 450K universe (always the full universe).
-- **Model** (`model.py`), encoder-decoder trained like a masked autoencoder (MAE):
-  - each CpG of the universe has one learned embedding; the genomic position is used only to
-    form groups of consecutive CpGs;
-  - encoder: embedding + value of the visible CpGs;
-  - decoder: all universe CpGs, encoder output at the visible ones and `[MASK]` elsewhere;
-  - each block: local self-attention inside the groups (shifted groups every other block),
-    global self-attention between group tokens and metadata tokens, each CpG cross-attends
-    to the group tokens;
-  - training: one random mask per batch; loss on every measured CpG that was not visible.
-- **Baselines**, all with the metadata: `baselines.py` (meta = metadata only; ridge = meta +
-  kernel ridge on its residual) and `mlp.py` (MLP on the visible CpGs + the metadata).
-- **Evaluation** (`evaluate.py`), the same for every method: `select_cpgs` (visible, tuning,
-  scored and clock CpGs of an input set, same seed for all), `score_rows` (beta RMSE / MAE)
-  and `clock_eval` (Horvath 2013, Hannum, PhenoAge on the complete data vs with the target
-  clock CpGs reconstructed: MAE, bias, correlation of age acceleration). `baselines.py` and
-  `mlp.py` call them at the end of their run; `evaluate.py` itself scores the transformer runs.
+- **Models** (`imputer.py`: shared interface), one class each, trained by the same `train.py`:
+  - `mlp.py`: panel z-scores and metadata through one hidden layer to every target;
+  - `transformer.py`, encoder-decoder trained like a masked autoencoder (MAE):
+    - each CpG of the universe has one learned embedding; the genomic position is used only
+      to form groups of consecutive CpGs;
+    - encoder: embedding + value of the panel CpGs;
+    - decoder: all universe CpGs, encoder output at the panel ones and `[MASK]` elsewhere;
+    - each block: local self-attention inside the groups (shifted groups every other block),
+      global self-attention between group tokens and metadata tokens, each CpG cross-attends
+      to the group tokens.
+- **Training** (`train.py`), the same loop for both: epochs over the train split with AdamW,
+  early stopping on the validation z-MSE, which also picks `best.pt`. Defaults of the report in
+  `config.MLP_CONFIG` / `config.TRANSFORMER_CONFIG`, every value overridable from the command line.
+- **Regressions** (`ridge_meta_regressions.py`): meta (metadata only) and ridge (meta + kernel
+  ridge on its residual, lambda chosen on validation). Fitted and evaluated in the same run,
+  because their matrices are too large to be saved.
+- **Evaluation** (`evaluate.py`): `evaluate()` receives only the predictions, so the metrics and
+  the target CpGs are the same for the four methods: beta RMSE, z-MSE and, for Horvath 2013,
+  Hannum and PhenoAge, the mean absolute difference between the age on the true vector and on
+  the reconstructed one.
 
 ## Files
 
 | File | Role |
 |---|---|
+| `feature_selection/run_rankings.py` | the four rankings ([methods](feature_selection_methods.md)) -> `data/05_imputation/rankings/<ranking>.tsv` |
 | `config.py` | paths, split settings, model/training defaults |
 | `download_annotation.py` | 450K/EPIC/27K manifests + probe mask (Zhou InfiniumAnnotation) -> `data/annotation/cpg_annotation.tsv.gz` |
-| `data.py`, `masks.py` | loading, input sets, z-scores, evaluation scenarios, training masks |
-| `model.py` | architecture B, checkpoint I/O, `reconstruct()` |
-| `train.py` | training (AMP, gradient checkpointing, resume from `last.pt`), `--bench` for memory/speed |
-| `baselines.py` | meta and ridge -> `--out-dir/baselines_*.csv` (+ `_tuning`, `_clocks`, `_clock_ages`) |
-| `mlp.py` | MLP -> `--out-dir/nn_*.csv` (+ `_log`, `_clocks`, `_clock_ages`) |
-| `evaluate.py` | shared task and metrics; transformer runs -> `--out-dir/runs_*.csv` (+ `runs_check_*`, `_clocks`, `_clock_ages`) |
+| `dataset.py` | data in RAM (`MethylationData`), PyTorch dataset for the `DataLoader` (`MethylationDataset`), panel, z-scores |
+| `imputer.py` | interface of the models: `loss`, `errors`, `predict`, `save`, `load` |
+| `mlp.py`, `transformer.py` | one model each (`MLPImputer`, `TransformerImputer`) |
+| `train.py` | training of both models (AMP, resume from `last.pt`) -> `<runs-dir>/<run>/` |
+| `ridge_meta_regressions.py` | fit and evaluation of meta and ridge |
+| `evaluate.py` | metrics shared by every method; evaluation of the `train.py` runs |
+
+Both write `<out-dir>/<name>.csv` (one row) and `<name>_clock_ages.csv` (one row per sample).
 
 ## Run on Izar (from the project folder)
 
 ```bash
 cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 sbatch scripts/izar_imputation_prep.sh                                   # 1. annotations
-sbatch scripts/izar_imputation_train.sh --run bench --input-set all --bench   # 2. memory / speed
-sbatch scripts/izar_imputation_train.sh --run b_all --input-set all      # 3. training
-sbatch scripts/izar_imputation_eval.sh --out-dir <dir> --runs b_all --splits val test --max-cpgs 0  # 4. evaluation
-python 05_imputation/baselines.py --out-dir <dir> --input-set <set> --splits val test \
-    --max-cpgs 0 --methods meta ridge                                    # baselines (CPU node)
-python 05_imputation/mlp.py --out-dir <dir> --input-set <set> --splits val test \
-    --max-cpgs 0 --hidden 16                                             # MLP (GPU node)
+bash scripts/submit_feature_selection.sh                                 # 2. rankings (GPU)
+# 3. training of each model on a panel
+sbatch scripts/izar_imputation_train.sh --model transformer --run svd_qr_d16 \
+    --ranking <ranking.tsv> --k 50000
+sbatch scripts/izar_imputation_train.sh --model mlp --run mlp_svd_qr_50k \
+    --ranking <ranking.tsv> --k 50000
+# 4. evaluation on test
+sbatch scripts/izar_imputation_eval.sh --runs svd_qr_d16 mlp_svd_qr_50k --out-dir <dir>
+python 05_imputation/ridge_meta_regressions.py --ranking <ranking.tsv> --k 50000 \
+    --out-dir <dir>                                                      # CPU node
 ```
 
 Training resumes from `last.pt` if the same `--run` is submitted again (24 h job limit).
-Smaller input sets: `--run b_top150k --input-set top150k`, etc.
 
 ## Notes
 
 - Selection of the input CpGs is clock-agnostic; the clocks are only used in evaluation.
-- Validation (`val`) uses the same random masks as training (up to 70 %, 27K gap), so its loss
-  is not comparable with the evaluation scenarios: compare methods with `evaluate.py`.
+- `train.py` uses the validation split only to choose the checkpoint and to stop, and does not
+  clip the predictions to [0, 1]: the numbers to compare are those of `evaluate.py`.

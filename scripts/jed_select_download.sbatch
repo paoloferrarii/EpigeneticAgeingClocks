@@ -14,7 +14,6 @@ set -euo pipefail
 PROJECT_DIR="${PROJECT_DIR:-/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry}"
 cd "$PROJECT_DIR"
 mkdir -p logs
-export EPICLOCK_DATA_ROOT="${EPICLOCK_DATA_ROOT:-$PROJECT_DIR/data}"
 python 01_data_download/geo_data_download_raw.py
 python 01_data_download/standardize_cpg.py
 python 01_data_download/standardize_meta.py

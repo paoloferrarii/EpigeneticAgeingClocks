@@ -15,7 +15,8 @@ ANNOT_TABLE = ANNOT_DIR / "cpg_annotation.tsv.gz"
 EWAS_DIR = DATA / "ewas_datahub"                  # written by download_ewas.py (zip bundles)
 WORK_DIR = DATA / "05_imputation"                  # EWAS data and runs of the imputation
 EWAS_BLOOD = WORK_DIR / "ewas_blood"               # written by build_ewas.py (beta.npy, samples.tsv)
-RUNS_DIR = WORK_DIR / "runs"                       # one folder per training run / baseline
+RANKINGS_DIR = WORK_DIR / "rankings"               # written by feature_selection/run_rankings.py
+RUNS_DIR = WORK_DIR / "models"                     # written by train.py, one folder per run
 
 # --------------------------------------------------------------------------
 # SPLIT
@@ -31,18 +32,11 @@ DISEASE_MIN = 50          # diseases with fewer samples (all kept samples) -> "o
 SEED = 0
 
 # --------------------------------------------------------------------------
-# CPG UNIVERSE AND INPUT SETS
+# PANEL RANKINGS (feature_selection)
 # --------------------------------------------------------------------------
-# The model always outputs every CpG of the universe (450K probes with a hg19 position).
-# The input set is configurable: the CpGs whose values the model receives.
-SD_THRESHOLD = 0.01            # prefilter: train-set standard deviation of beta below this
-INPUT_SETS = {
-    "all": None,               # every CpG of the universe
-    "pf": "prefilter",         # drop low-variance (sd < SD_THRESHOLD) and masked probes
-    "top300k": 300_000,        # prefilter, then the most variable 300K
-    "top150k": 150_000,
-    "top50k": 50_000,
-}
+# CpGs beyond these limits (on the train split) go to the bottom of every ranking
+SD_THRESHOLD = 0.01       # minimum sd of beta
+NA_THRESHOLD = 0.20       # maximum fraction of missing values
 
 # --------------------------------------------------------------------------
 # METADATA (codes: 0 = unknown / masked)
@@ -57,28 +51,48 @@ AGE_SCALE = 100.0
 CLOCKS = ["horvath2013", "hannum", "dnamphenoage"]
 
 # --------------------------------------------------------------------------
-# MODEL AND TRAINING DEFAULTS (overridable from train.py's command line)
+# MODELS (the runs of the report; every value can be overridden from train.py's command line)
 # --------------------------------------------------------------------------
-MODEL = dict(
-    d=64,              # token width
-    heads=4,
-    layers=3,          # encoder blocks (local + global), on the visible CpGs
-    dec_layers=1,      # decoder blocks (same block as the encoder, on all universe CpGs)
-    group_size=128,    # input CpGs per local group
-    ff_mult=2,
-    dropout=0.1,
+# model: arguments of the class; train: settings of the training loop, the same keys for both
+MLP_CONFIG = dict(
+    model=dict(
+        hidden=[16],           # sizes of the hidden layers
+        dropout=0.2,
+        meta_drop=0.0,         # probability of hiding each metadata field
+    ),
+    train=dict(
+        batch=256,
+        epochs=200,            # maximum number of epochs
+        patience=10,           # stop after this many epochs without a lower val z-MSE
+        lr=1e-3,
+        weight_decay=0.0,
+        warmup=0,              # steps of linear warmup of the learning rate
+        cosine=False,          # cosine decay to 0 over the epochs (False = constant)
+        clip_grad=0.0,         # maximum norm of the gradient (0 = no clipping)
+        amp=False,             # mixed precision on the GPU
+    ),
 )
-TRAIN = dict(
-    batch=4,
-    steps=30_000,
-    lr=3e-4,
-    weight_decay=0.05,
-    warmup=1_000,
-    meta_drop=0.3,         # probability of hiding each metadata field
-    eval_every=1_000,
-    ckpt_every=1_000,
+TRANSFORMER_CONFIG = dict(
+    model=dict(
+        d=16,                  # token width (Appendix d=32: --d 32 --heads 4)
+        heads=2,
+        layers=3,              # encoder blocks, on the panel CpGs
+        dec_layers=1,          # decoder blocks, on all the CpGs of the universe
+        group_size=128,        # CpGs per local group
+        ff_mult=2,
+        dropout=0.1,
+        meta_drop=0.3,
+        grad_checkpoint=True,  # recompute the activations in the backward pass: less GPU memory
+    ),
+    train=dict(
+        batch=4,
+        epochs=12,             # about 30,000 steps on 10,075 samples
+        patience=3,
+        lr=1e-4,
+        weight_decay=0.05,
+        warmup=1_000,
+        cosine=True,
+        clip_grad=1.0,
+        amp=True,
+    ),
 )
-# Training masks (defaults of train.py --p-epic --p-27k --frac-min --frac-max):
-# probability of the EPIC gap, of the 27K gap, otherwise a random fraction in [frac_min, frac_max].
-# One mask per batch, shared by its samples.
-TRAIN_MASKS = dict(p_epic=0.2, p_27k=0.1, frac_min=0.05, frac_max=0.7)

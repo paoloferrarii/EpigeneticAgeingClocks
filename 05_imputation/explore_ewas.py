@@ -1,21 +1,28 @@
 """Exploratory plots of the EWAS blood dataset, to find anomalous samples.
 
-Uses every sample of split.tsv (train + val + test). Two passes over beta.npy, by blocks of samples:
+The samples to explore are the rows of the table given on the command line:
+  samples.tsv   every blood sample (build_ewas.py), before the filters of make_split.py
+  split.tsv     the samples kept by make_split.py (train + val + test)
+so the same plots can be compared before and after the filters.
+
+Two passes over beta.npy, by blocks of samples:
   pass 1: per sample mean / variance / fraction of betas in (0.2, 0.8); per CpG mean / variance
   pass 2: per sample anomaly score = z-MSE against the per-CpG mean and sd (sd floored at SD_FLOOR,
           as in training) and Pearson correlation with the mean profile; the columns of the
           most variable CpGs are kept for a PCA of the samples
 
-Outputs in <data-dir>/explore/:
-  sample_mean_var.png   one point per sample: mean vs variance of its betas, colored by tissue
-  cpg_mean_var.png      one point per CpG: mean vs variance over the samples (hexbin)
-  anomaly.png           histograms of the z-MSE and of the correlation with the mean profile
-  beta_mid.png          fraction of betas in (0.2, 0.8) per sample, and against the z-MSE
+Outputs in <data-dir>/explore/<table name>/ (e.g. explore/samples/, explore/split/):
+  anomaly.png           histograms of the z-MSE and of the correlation with the mean profile:
+                        where the correlation threshold of make_split.py comes from
+  anomaly_by_gse.png    z-MSE per GSE (boxplot), GSEs sorted by median: which studies are broken
   pca.png               PCA of the samples on the most variable CpGs, colored by GSE and by tissue
-  anomaly_by_gse.png    z-MSE per GSE (boxplot), GSEs sorted by median
-  sample_qc.tsv         all the per-sample values, sorted by z-MSE (worst first)
+  sample_qc.tsv         all the per-sample values, sorted by z-MSE (worst first). The quality
+                        control figure of the report is drawn from this table, by
+                        docs/report/fig_scripts/quality_control.py
 
-Usage: python 05_imputation/explore_ewas.py [--data-dir ...] [--n-pca-cpgs 10000]
+Usage:
+    python 05_imputation/explore_ewas.py <data-dir>/samples.tsv      # before the filters
+    python 05_imputation/explore_ewas.py <data-dir>/split.tsv        # after the filters
 """
 from __future__ import annotations
 
@@ -33,7 +40,7 @@ import pandas as pd  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_ewas import load_ewas  # noqa: E402
 from config import EWAS_BLOOD  # noqa: E402
-from data import SD_FLOOR  # noqa: E402
+from dataset import SD_FLOOR  # noqa: E402
 
 BLOCK = 512          # sample rows per block
 MID = (0.2, 0.8)     # "intermediate" beta range: a healthy array is mostly near 0 or 1
@@ -43,7 +50,8 @@ N_PRINT = 30         # worst samples printed
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
+    p.add_argument("samples", type=Path, help="table of the samples to explore: samples.tsv or split.tsv")
+    p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD, help="folder of beta.npy")
     p.add_argument("--n-pca-cpgs", type=int, default=10_000, help="most variable CpGs used by the PCA")
     return p.parse_args()
 
@@ -127,11 +135,13 @@ def scatter_by(ax, x, y, labels, groups, title):
 
 def main():
     args = parse_args()
-    out_dir = args.data_dir / "explore"
-    out_dir.mkdir(exist_ok=True)
+    out_dir = args.data_dir / "explore" / args.samples.stem
+    out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     ewas, _ = load_ewas(args.data_dir)
-    s = pd.read_csv(args.data_dir / "split.tsv", sep="\t", low_memory=False)
+    s = pd.read_csv(args.samples, sep="\t", low_memory=False)
+    if "row" not in s:                                       # samples.tsv: row i = row i of beta.npy
+        s.insert(0, "row", np.arange(len(s)))
     s = s.sort_values("row").reset_index(drop=True)          # read the memmap in row order
     rows = s["row"].to_numpy()
     s["tissue"] = s["tissue"].fillna("unknown")
@@ -151,26 +161,7 @@ def main():
     tissues = s["tissue"].value_counts().index.tolist()
     tis = s["tissue"].to_numpy()
 
-    # 1. per sample mean vs variance
-    fig, ax = plt.subplots(figsize=(7, 6))
-    scatter_by(ax, s["mean"].to_numpy(), s["var"].to_numpy(), tis, tissues[:20],
-               "one point per sample: mean vs variance of its betas")
-    ax.set_xlabel("mean beta"), ax.set_ylabel("variance of beta")
-    fig.tight_layout(), fig.savefig(out_dir / "sample_mean_var.png", dpi=150), plt.close(fig)
-
-    # 2. per CpG mean vs variance
-    ok = ~np.isnan(cmean)
-    fig, ax = plt.subplots(figsize=(7, 6))
-    hb = ax.hexbin(cmean[ok], cvar[ok], gridsize=150, bins="log", cmap="viridis", mincnt=1)
-    ax.axhline(SD_FLOOR ** 2, color="red", lw=1, label=f"sd = SD_FLOOR ({SD_FLOOR})")
-    n_low = int((csd[ok] < SD_FLOOR).sum())
-    ax.set_title(f"one point per CpG ({ok.sum()}): mean vs variance over samples\n"
-                 f"{n_low} CpGs with sd < {SD_FLOOR}")
-    ax.set_xlabel("mean beta"), ax.set_ylabel("variance of beta"), ax.legend()
-    fig.colorbar(hb, label="CpGs (log)")
-    fig.tight_layout(), fig.savefig(out_dir / "cpg_mean_var.png", dpi=150), plt.close(fig)
-
-    # 3. anomaly score histograms
+    # 1. anomaly score histograms
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
     axes[0].hist(np.log10(s["zmse"]), bins=100)
     axes[0].set_xlabel("log10 z-MSE vs mean profile"), axes[0].set_ylabel("samples")
@@ -180,16 +171,7 @@ def main():
     axes[1].set_title("correlation with the mean profile")
     fig.tight_layout(), fig.savefig(out_dir / "anomaly.png", dpi=150), plt.close(fig)
 
-    # 4. intermediate betas
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
-    axes[0].hist(s["mid_frac"], bins=100)
-    axes[0].set_xlabel(f"fraction of betas in {MID}"), axes[0].set_ylabel("samples")
-    axes[1].scatter(s["mid_frac"], s["zmse"], s=3, rasterized=True)
-    axes[1].set_yscale("log"), axes[1].set_xlabel(f"fraction of betas in {MID}")
-    axes[1].set_ylabel("z-MSE vs mean profile")
-    fig.tight_layout(), fig.savefig(out_dir / "beta_mid.png", dpi=150), plt.close(fig)
-
-    # 5. PCA
+    # 2. PCA
     gse = s["project_id"].to_numpy()
     top_gse = s["project_id"].value_counts().index[:N_TOP_GSE].tolist()
     fig, axes = plt.subplots(1, 2, figsize=(14, 6))
@@ -200,7 +182,7 @@ def main():
         ax.set_xlabel(f"PC1 ({100 * expl[0]:.1f}%)"), ax.set_ylabel(f"PC2 ({100 * expl[1]:.1f}%)")
     fig.tight_layout(), fig.savefig(out_dir / "pca.png", dpi=150), plt.close(fig)
 
-    # 6. anomaly per GSE
+    # 3. anomaly per GSE
     order = s.groupby("project_id")["zmse"].median().sort_values().index.tolist()
     data = [s.loc[s["project_id"] == g, "zmse"].to_numpy() for g in order]
     labels = [f"{g} ({len(d)})" for g, d in zip(order, data)]
@@ -214,14 +196,15 @@ def main():
     # table + summary
     cols = ["row", "sample_id", "project_id", "split", "tissue", "tissue_raw", "disease", "na_frac",
             "mean", "var", "mid_frac", "zmse", "corr_mean", "pc1", "pc2"]
+    cols = [c for c in cols if c in s]                       # samples.tsv has no split, tissue_raw
     s = s.sort_values("zmse", ascending=False)
     s[cols].to_csv(out_dir / "sample_qc.tsv", sep="\t", index=False)
     q = s["zmse"].quantile([0.5, 0.9, 0.99, 0.999]).round(3).to_dict()
     print(f"z-MSE quantiles {q} | max {s['zmse'].max():.2f}")
     with pd.option_context("display.width", 250, "display.max_columns", 20, "display.max_colwidth", 30):
         print(f"\nworst {N_PRINT} samples by z-MSE:")
-        print(s[["sample_id", "project_id", "split", "tissue_raw", "disease", "na_frac",
-                 "mid_frac", "zmse", "corr_mean"]].head(N_PRINT).to_string(index=False))
+        shown = [c for c in cols if c not in ("row", "mean", "var", "pc1", "pc2")]
+        print(s[shown].head(N_PRINT).to_string(index=False))
     print(f"\ndone in {time.time() - t0:.0f}s -> {out_dir}")
 
 

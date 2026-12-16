@@ -1,14 +1,17 @@
 # Comparing Epigenetic Ageing Clocks (CS-433 ML4Science)
 
-Fellay Lab · Barry Ryan · three-track layout so teammates can work independently.
+Fellay Lab · Barry Ryan
 
-## Tracks
+## Layout
 
-| Track | Folder | Owner focus |
-|-------|--------|-------------|
-| A: Data | `01_data_download/` | GEO cohorts, selection, download, batch QC |
-| B: Clocks | `02_pyaging/` | pyaging clocks |
-| C: Analysis | (later) | metrics, clinical associations, figures |
+| Folder | Content |
+|--------|---------|
+| `01_data_download/` | GEO cohorts: download, standardized CpG matrices and metadata |
+| `03_clocks/` | download of the pyaging clocks |
+| `04_eval/` | clocks on GEO cohorts: coverage and missing-CpG policy |
+| `05_imputation/` | EWAS blood data, panel rankings, imputers and their evaluation |
+| `docs/report/` | report and figures |
+| `scripts/` | Slurm jobs |
 
 ## SCITAS
 
@@ -19,7 +22,7 @@ Project: `/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/`
 | Cluster | Who | Guide | Data job script |
 |---------|-----|-------|-----------------|
 | **Jed** (CPU) | students → `academic`; labs → `standard` | [docs/scitas/jed.md](docs/scitas/jed.md) | `scripts/jed_select_download.sbatch` |
-| **Izar** (GPU, teaching) | students / courses | [docs/scitas/izar.md](docs/scitas/izar.md) | `scripts/izar_select_download.sbatch` |
+| **Izar** (GPU, teaching) | students / courses | [docs/scitas/izar.md](docs/scitas/izar.md) | `scripts/izar_download_raw.sh` |
 | **Kuma** (GPU, research) | lab accounts | [docs/scitas/kuma.md](docs/scitas/kuma.md) | `scripts/kuma_select_download.sbatch` |
 
 On **Izar** you already hit `invalid partition: academic` - that flag is Jed-only. Use the Izar script instead.
@@ -27,15 +30,16 @@ On **Izar** you already hit `invalid partition: academic` - that flag is Jed-onl
 ```bash
 cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 mkdir -p logs
-sbatch scripts/izar_select_download.sbatch
+sbatch scripts/izar_download_raw.sh
 squeue -u "$USER"
 ```
 
 ## After you are on a compute node / in a job
 
 ```bash
-python 01_data_download/select_datasets.py --force-refresh
-python 01_data_download/geo_data_download.py --selected-only --require-age
+python 01_data_download/geo_data_download_raw.py
+python 01_data_download/standardize_cpg.py
+python 01_data_download/standardize_meta.py
 ```
 
 ## Jupyter via VS Code Remote (worked on Izar)
@@ -70,16 +74,12 @@ Leave this running (no prompt = OK).
 1. **View → Ports** → **Forward a Port** → `1889`
 2. Open in Browser: 
  `http://127.0.0.1:1889/lab?token=<paste-token>`
-3. Open `01_data_download/normalise_data_candidates.ipynb`
 
 Optional check on `izar1`: `curl -I --max-time 3 http://127.0.0.1:1889/lab`
 
 Avoid forwarding **8888/8899** on the laptop (Cursor often owns them). `1889` is fine.
 
 Jed/Kuma interactive flags: [jed.md](docs/scitas/jed.md) · [kuma.md](docs/scitas/kuma.md).
-
-Config: `shared/paths.py` · Cache: `data/selection/selection_cache.json` 
-Overview: n>100, clinical outcome, 450K/EPIC, prefer age (`--require-age`). Beta checked at download.
 
 ## Standardized metadata
 

@@ -147,27 +147,14 @@ Missing CpGs per sample & median $11.0\,\%$, 95th pct.\ $22.2\,\%$ \\
 \section{Methods}
 % ===========================================================================
 \subsection{Panels}
-CpGs are ranked by $16$ methods (variance, clustering, SVD/QR, mutual
-information); unreliable probes~\cite{Zhou2017} go to the bottom. We keep
-four rankings: \texttt{cluster\_hybrid\_complete} (SVD clusters, then
-representatives), \texttt{svd\_qr} (orthogonal low-rank sites),
-\texttt{mi\_mrmr\_diff\_lam2.0} (mutual information with a redundancy
-penalty) and \texttt{variance\_na20} (high variance, few missing values). A
-\emph{panel} is the top $K$ CpGs of a ranking, $K \in \{25,50,100\}$k. No
-ranking uses clock information. To compare rankings before the full study,
-we used a fast proxy: a ridge regression from the panel to a sample of
-held-out CpGs, scored on validation (Fig.~\ref{fig:proxy}). It ranks
-\texttt{cluster\_hybrid\_complete} first at $50$k ($z$-MSE $0.275$, against
-$0.278$--$0.328$ for the other three rankings we keep).
-
-\begin{figure}[b]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_proxy_ranking.pdf}
- \caption{Feature-ranking proxy: validation $z$-MSE of a ridge regression
- from the panel to held-out CpGs, against panel size, for the four rankings
- we keep and \texttt{mean\_r2} as a contrast. Lower is better.}
- \label{fig:proxy}
-\end{figure}
+A \emph{panel} is the top $K$ CpGs of a ranking, $K \in \{25,50,100\}$k. We
+use four rankings, one per family of methods: \texttt{cluster\_hybrid\_complete}
+(one representative per cluster of correlated CpGs), \texttt{svd\_qr}
+(orthogonal low-rank sites), \texttt{mi\_mrmr\_diff\_lam2.0} (mutual information
+with a redundancy penalty) and \texttt{variance\_na20} (high variance, few
+missing values). They were picked from $16$ variants explored on the validation
+split. Unreliable probes~\cite{Zhou2017} go to the bottom, and no ranking uses
+clock information.
 
 \begin{table*}[t]
 \centering
@@ -369,11 +356,7 @@ transformer at $25$k and $50$k, so the grouped design, not the budget, is the
 limit: in blood most of the signal is long-range. Clock ages separate
 the methods far more sharply than beta RMSE, where only ridge improves on Meta.
 
-\textbf{Limitations.} Panels were ranked
-with a ridge proxy, which favours CpGs whose information is linearly
-accessible and may discard non-linear dependencies the transformer could
-have used; that bias is conservative, since it works against the light
-models, so a clear win for a non-linear model would count for more. The transformer groups CpGs by array position, which only approximates
+\textbf{Limitations.} The transformer groups CpGs by array position, which only approximates
 biological proximity: consecutive probes are unevenly spaced and need not
 share a regulatory unit, so groups taken from biology, such as
 co-methylation modules from an external study, would separate a wrong
@@ -388,9 +371,7 @@ path to every target, as the MLP does, and more width: $d{=}32$ already
 improves clock ages by ${\approx}20\,\%$ at $50$k at equal RMSE
 (Appendix~\ref{app:d32}). A learning curve would show whether the gap
 to ridge closes with more data, and a clock-specific reconstructor is
-another follow-up. The
-transformer can also fill arbitrary gaps: a first try gives RMSE $0.041$ on
-the EPIC gap and $0.052$ from the 27K array.
+another follow-up.
 
 % ===========================================================================
 \clearpage
@@ -464,8 +445,7 @@ together across the genome.
 \textbf{Probes and panels.} Cross-reactive probes also bind elsewhere in the
 genome; SNP-overlapping probes sit where a common genetic variant distorts
 the measurement. mRMR (minimum redundancy, maximum relevance) picks sites that
-are informative of the others but not of each other. The 27K array is an
-older array with ${\approx}27$k sites.
+are informative of the others but not of each other.
 
 \section{Quality control}
 \label{app:qc}

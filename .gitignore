@@ -8,7 +8,6 @@ __pycache__/
 .bashrc
 
 # Large local data (GitHub file limit is 100MB)
-02_pyaging/pyaging_data/*.pkl
 data/
 results/
 logs/
@@ -23,6 +22,9 @@ ewas-*.log
 imp-train-*.out
 download-raw-*.out
 std-cpg-*.out
+
+# Figures rebuilt by docs/report/fig_scripts/make_figures.py
+docs/report/fig_scripts/fig_result/
 
 # Local TeX / matplotlib caches under docs/report
 docs/report/__pycache__/

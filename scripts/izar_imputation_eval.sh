@@ -9,8 +9,8 @@
 #SBATCH --time=08:00:00
 #SBATCH --output=%x-%j.out
 
-# Transformer runs on the task of baselines.py / mlp.py: beta RMSE / MAE and clock ages.
-# Uso: sbatch scripts/izar_imputation_eval.sh --out-dir <dir> --runs <run> ... --splits val test --max-cpgs 0
+# Evaluate train.py runs (mlp or transformer) on test: beta RMSE, z-MSE and clock ages.
+# Usage: sbatch scripts/izar_imputation_eval.sh --runs <run> ... --out-dir <dir>
 set -e
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate MLproject1

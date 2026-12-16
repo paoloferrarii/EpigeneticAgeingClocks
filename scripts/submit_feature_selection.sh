@@ -3,8 +3,8 @@
 #
 # Usage:
 #   bash scripts/submit_feature_selection.sh                              # auto-detect Kuma/Izar
-#   bash scripts/submit_feature_selection.sh --gpu h100 -- --skip-existing
-#   bash scripts/submit_feature_selection.sh --cluster izar -- --methods baselines,eval
+#   bash scripts/submit_feature_selection.sh --gpu h100
+#   bash scripts/submit_feature_selection.sh --cluster izar -- --methods svd_qr cluster_hybrid_complete
 #   bash scripts/submit_feature_selection.sh --dry-run
 set -euo pipefail
 

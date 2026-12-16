@@ -9,9 +9,9 @@
 #SBATCH --time=24:00:00
 #SBATCH --output=%x-%j.out
 
-# Train (or benchmark) the CpG imputer. Resubmitting the same --run resumes from last.pt.
-# Uso: sbatch scripts/izar_imputation_train.sh --run bench --input-set all --bench
-#      sbatch scripts/izar_imputation_train.sh --run b_all --input-set all
+# Train an imputer (mlp or transformer). Resubmitting the same --run resumes from last.pt.
+# Usage: sbatch scripts/izar_imputation_train.sh --model transformer --run svd_qr_d16 \
+#            --ranking <ranking.tsv> --k 50000
 set -e
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate MLproject1

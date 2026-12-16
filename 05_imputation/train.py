@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Train the CpG imputer (architecture B, MAE style, model.py) on the train split of the EWAS
-blood data (data.load_ewas_data: build_ewas.py + make_split.py).
+"""Train an imputer (mlp.MLPImputer or transformer.TransformerImputer) on the EWAS blood data.
 
-Each step: B random train samples and ONE random hidden mask shared by the batch (EPIC gap /
-27K gap / random fraction, masks.train_hidden); the hidden masks are used only with input set
-"all": with a subset (e.g. top50k) the whole subset is always visible. The visible CpGs (input set minus hidden) go
-into the encoder; the decoder predicts every CpG of the universe. Loss: MSE on z-scores over
-the CpGs that are measured and were not visible (hidden ones and those outside the input set).
-Metadata fields are hidden at random (meta_drop), so one model works with and without metadata.
+The same loop trains both models: it only calls model.loss(batch) and model.errors(batch)
+(imputer.Imputer), so it does not need to know which model it has. Both are trained by epochs
+over the train split with AdamW, and both stop early when the validation z-MSE has not improved
+for `patience` epochs.
 
-Validation (split "val", fixed masks): z-MSE and beta RMSE on the same CpGs as the loss. The
-best and the last checkpoints are kept in RUNS_DIR/<run>/; a run restarts from last.pt.
+Defaults: config.MLP_CONFIG / config.TRANSFORMER_CONFIG (the runs of the report). Every value of
+their "model" and "train" sections can be overridden from the command line, e.g. --d 32 --heads 4.
+
+Written in <runs-dir>/<run>/:
+    config.json   model name, panel and the two configurations, for evaluate.py
+    best.pt       lowest validation z-MSE (the checkpoint to evaluate)
+    last.pt       last epoch, with the optimizer: resubmitting the same --run resumes from it
+    log.tsv       one row per epoch: train MSE, validation z-MSE and beta RMSE, seconds
 
 Usage (GPU node):
-    python 05_imputation/train.py --run b_all --input-set all
-    python 05_imputation/train.py --run b_top150k --input-set top150k
-    python 05_imputation/train.py --run bench --input-set all --bench     # memory / speed
-    python 05_imputation/train.py --run nometa --input-set all --meta-drop 1.0
-Any key of config.MODEL / config.TRAIN / config.TRAIN_MASKS can be overridden, e.g.
---batch 2, or the masking probabilities --p-epic 0.3 --p-27k 0.1.
+    python 05_imputation/train.py --model mlp --run mlp_svd_qr_50k \
+        --ranking <dir>/svd_qr.tsv --k 50000
+    python 05_imputation/train.py --model transformer --run svd_qr_d16 \
+        --ranking <dir>/svd_qr.tsv --k 50000
 """
 from __future__ import annotations
 
@@ -29,216 +30,205 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 import torch
+from torch.utils.data import DataLoader
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import EWAS_BLOOD, MODEL, RUNS_DIR, SEED, TRAIN, TRAIN_MASKS  # noqa: E402
-from data import input_set, load_ewas_data  # noqa: E402
-from masks import train_hidden  # noqa: E402
-from model import CpGImputer, meta_to_torch, save_checkpoint, two_layouts  # noqa: E402
+from config import EWAS_BLOOD, MLP_CONFIG, RUNS_DIR, SEED, TRANSFORMER_CONFIG  # noqa: E402
+from dataset import MethylationData, MethylationDataset, load_panel  # noqa: E402
+from mlp import MLPImputer  # noqa: E402
+from transformer import TransformerImputer  # noqa: E402
 
-N_VAL = 64   # validation samples scored at each evaluation
+MODELS = {"mlp": (MLPImputer, MLP_CONFIG), "transformer": (TransformerImputer, TRANSFORMER_CONFIG)}
+
+
+# --------------------------------------------------------------------------
+# COMMAND LINE
+# --------------------------------------------------------------------------
+def _bool(s: str) -> bool:
+    if s.lower() in ("true", "1", "yes"):
+        return True
+    if s.lower() in ("false", "0", "no"):
+        return False
+    raise argparse.ArgumentTypeError(f"{s!r}: expected true or false")
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--run", required=True, help="run name (folder in RUNS_DIR)")
-    p.add_argument("--input-set", default="all")
-    p.add_argument("--feature-ranking", type=Path, default=None,
-                   help="ranking TSV (cpg_id, score, rank); overrides --input-set using --top-k")
-    p.add_argument("--top-k", type=int, default=50_000, help="CpGs taken from --feature-ranking")
+    """Returns (arguments, model class, default configuration): --model decides which options
+    the parser accepts, so that each model exposes exactly its own."""
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--model", required=True, choices=list(MODELS), help="model to train")
+    model_name = pre.parse_known_args()[0].model
+    cls, defaults = MODELS[model_name]
+
+    p = argparse.ArgumentParser(parents=[pre], description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--run", required=True, help="run name (folder in --runs-dir)")
+    p.add_argument("--ranking", type=Path, required=True,
+                   help="ranking TSV (cpg_id, score, rank): its first --k CpGs are the panel")
+    p.add_argument("--k", type=int, default=50_000, help="panel size")
     p.add_argument("--amp-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"],
-                   help="autocast dtype on CUDA (auto uses bf16 when supported to avoid fp16 NaNs)")
+                   help="mixed precision on CUDA when the configuration enables it "
+                        "(auto uses bf16 when the GPU supports it, to avoid fp16 NaNs)")
+    p.add_argument("--workers", type=int, default=0,
+                   help="DataLoader worker processes (0 = the main one; the samples are in RAM)")
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
-    p.add_argument("--bench", action="store_true", help="20 steps, print time and memory, exit")
-    p.add_argument("--no-checkpointing", action="store_true")
-    for k, v in {**MODEL, **TRAIN, **TRAIN_MASKS}.items():
-        p.add_argument(f"--{k.replace('_', '-')}", type=type(v), default=v)
-    return p.parse_args()
+    p.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
+    for section in ("model", "train"):                  # every default becomes an option
+        for key, value in defaults[section].items():
+            flag = f"--{key.replace('_', '-')}"
+            if isinstance(value, bool):
+                p.add_argument(flag, type=_bool, default=value, metavar="BOOL")
+            elif isinstance(value, list):
+                p.add_argument(flag, type=int, nargs="+", default=value)
+            else:
+                p.add_argument(flag, type=type(value), default=value)
+    return p.parse_args(), cls, defaults
 
 
-def lr_at(step, cfg):
-    if step < cfg["warmup"]:
-        return cfg["lr"] * (step + 1) / cfg["warmup"]
-    t = (step - cfg["warmup"]) / max(1, cfg["steps"] - cfg["warmup"])
-    return cfg["lr"] * 0.5 * (1 + math.cos(math.pi * min(t, 1.0)))
+# --------------------------------------------------------------------------
+# TRAINING PIECES
+# --------------------------------------------------------------------------
+def resolve_amp(enabled: bool, choice: str, dev: torch.device) -> tuple[torch.dtype | None, bool]:
+    """(autocast dtype or None, whether a GradScaler is needed) from the configuration and
+    --amp-dtype. fp16 needs the scaler, bf16 does not."""
+    if not enabled or dev.type != "cuda" or choice == "fp32":
+        return None, False
+    if choice == "bf16" or (choice == "auto" and torch.cuda.is_bf16_supported()):
+        return torch.bfloat16, False
+    return torch.float16, True
 
 
-class Batcher:
-    """Turns sample rows into (visible z-scores, visible indices, meta, targets, loss mask)."""
-
-    def __init__(self, data, model, cfg, device, use_masks=True):
-        self.data, self.cfg, self.dev, self.model = data, cfg, device, model
-        self.use_masks = use_masks       # False: the encoder always sees the whole input set
-        self.mean = torch.as_tensor(data.mean, device=device)
-        self.sdz = torch.as_tensor(data.sdz, device=device)
-        self.on_epic = torch.as_tensor(data.cpg["on_epic"].to_numpy(bool), device=device)
-        self.on_27k = torch.as_tensor(data.cpg["on_27k"].to_numpy(bool), device=device)
-
-    def make(self, rows, generator=None, meta_drop=None):
-        cfg = self.cfg
-        x = torch.as_tensor(self.data.X[rows].astype(np.float32), device=self.dev)
-        z = (x - self.mean) / self.sdz                               # NaN = not measured
-        if self.use_masks:
-            masks = {k: cfg[k] for k in TRAIN_MASKS}
-            hidden = train_hidden(1, self.on_epic, self.on_27k, masks, generator)[0]
-        else:
-            hidden = torch.zeros_like(self.on_epic)
-        vis_idx = self.model.visible_idx(hidden)
-        z_vis = z[:, vis_idx]
-        visible = torch.zeros_like(hidden)
-        visible[vis_idx] = True
-        loss_mask = ~torch.isnan(z) & ~visible[None]                 # measured, not visible
-        target = torch.nan_to_num(z)
-
-        b = len(rows)
-        meta = meta_to_torch(self.data.meta(rows), self.dev)
-        drop = cfg["meta_drop"] if meta_drop is None else meta_drop
-        if drop > 0:
-            r = torch.rand(len(meta), b, device=self.dev, generator=generator)
-            for i, k in enumerate(sorted(meta)):          # each field hidden independently
-                meta[k] = meta[k].masked_fill(r[i] < drop, math.nan if k == "age" else 0)
-        return z_vis, vis_idx, meta, target, loss_mask
-
-
-def masked_se(pred, target, loss_mask):
-    """Sum of squared errors over loss_mask and its count."""
-    m = loss_mask.float()
-    return (((pred.float() - target) ** 2) * m).sum(), m.sum()
-
-
-def _resolve_amp(amp_dtype: str, dev: torch.device) -> tuple[bool, torch.dtype, bool]:
-    """Returns (autocast_enabled, autocast_dtype, use_grad_scaler)."""
-    if dev.type != "cuda" or amp_dtype == "fp32":
-        return False, torch.float32, False
-    if amp_dtype == "bf16" or (amp_dtype == "auto" and torch.cuda.is_bf16_supported()):
-        return True, torch.bfloat16, False
-    return True, torch.float16, True
+def lr_scale(step: int, total_steps: int, cfg: dict) -> float:
+    """Multiplier of the learning rate: linear warmup, then cosine decay to 0 or a constant."""
+    if cfg["warmup"] and step < cfg["warmup"]:
+        return (step + 1) / cfg["warmup"]
+    if not cfg["cosine"]:
+        return 1.0
+    t = (step - cfg["warmup"]) / max(1, total_steps - cfg["warmup"])
+    return 0.5 * (1 + math.cos(math.pi * min(t, 1.0)))
 
 
 @torch.no_grad()
-def validate(model, batcher, val_rows, cfg, amp_enabled=True, amp_dtype=torch.float16):
+def validate(model, loader: DataLoader, amp_dtype) -> tuple[float, float]:
+    """z-MSE and beta RMSE over every measured target of the loader's split (the whole
+    validation set): the z-MSE chooses the best checkpoint, the beta RMSE is the metric of
+    the report (evaluate.py recomputes it on test, with the predictions clipped to [0, 1])."""
+    was_training = model.training
     model.eval()
-    g = torch.Generator(device=batcher.dev).manual_seed(SEED)
-    se_z, se_b, n = 0.0, 0.0, 0.0
-    for a in range(0, len(val_rows), cfg["batch"]):
-        z_vis, vis_idx, meta, target, lm = batcher.make(val_rows[a:a + cfg["batch"]], g, meta_drop=0.0)
-        with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_enabled):
-            pred = model(z_vis, vis_idx, meta).float()
-        se, cnt = masked_se(pred, target, lm)
-        se_z += float(se)
-        se_b += float((((pred - target) * batcher.sdz) ** 2 * lm.float()).sum())
-        n += float(cnt)
+    ds = loader.dataset
+    sdz = torch.as_tensor(ds.sdz[ds.target_idx], device=model.panel_idx.device)
+    se_z, se_beta, n = 0.0, 0.0, 0.0
+    for batch in loader:
+        with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_dtype is not None):
+            err, count = model.errors(batch)
+        se_z += float((err ** 2).sum())
+        se_beta += float(((err * sdz) ** 2).sum())
+        n += float(count)
+    model.train(was_training)
+    return se_z / max(n, 1), math.sqrt(se_beta / max(n, 1))
+
+
+def train_epoch(model, loader, opt, scaler, cfg, step, total_steps, amp_dtype) -> tuple[float, int]:
+    """One pass over the train split. Returns (mean MSE on the z-scores, step reached)."""
     model.train()
-    return se_z / max(n, 1), math.sqrt(se_b / max(n, 1))
-
-
-def main():
-    args = parse_args()
-    cfg = {k: getattr(args, k) for k in {**MODEL, **TRAIN, **TRAIN_MASKS}}
-    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_enabled, amp_dtype, use_scaler = _resolve_amp(args.amp_dtype, dev)
-    input_spec = (
-        f"tsv:{args.feature_ranking}:{args.top_k}"
-        if args.feature_ranking is not None else args.input_set
-    )
-    torch.manual_seed(SEED)
-    run_dir = RUNS_DIR / args.run
-    run_dir.mkdir(parents=True, exist_ok=True)
-
-    data = load_ewas_data(args.data_dir, splits=["train", "val"])
-    in_mask = input_set(data.cpg, input_spec)
-    model = CpGImputer(data.cpg, in_mask, data.mean, data.sdz,
-                       grad_checkpoint=not args.no_checkpointing, n_cat=data.n_cat,
-                       **{k: cfg[k] for k in MODEL}).to(dev)
-    n_par = sum(p.numel() for p in model.parameters())
-    train_rows, val_rows = data.rows("train"), data.rows("val")[:N_VAL]
-    n_groups = two_layouts(model.chrom[model.in_mask], cfg["group_size"])[0]["grp"].shape[0]
-    print(f"device {dev} (amp {amp_dtype if amp_enabled else 'fp32'}) | input set {input_spec}: "
-          f"{model.n_in} CpGs ({n_groups} groups) | universe {len(data.cpg)} | params {n_par:,} | "
-          f"train {len(train_rows)} val {len(val_rows)}")
-
-    opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"])
-    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
-    step, best = 0, float("inf")
-    last = run_dir / "last.pt"
-    if last.exists() and not args.bench:
-        ck = torch.load(last, map_location="cpu", weights_only=False)
-        model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["opt"])
-        if use_scaler and "scaler" in ck:
-            scaler.load_state_dict(ck["scaler"])
-        step, best = ck["step"], ck["best"]
-        print(f"resumed from step {step}")
-    (run_dir / "config.json").write_text(json.dumps(
-        {"input_set": input_spec, "n_in": model.n_in, "hidden_masks": input_spec == "all",
-         "amp_dtype": str(amp_dtype), **cfg}, indent=2))
-
-    # hidden masks only when the input set is the whole universe; with a subset (e.g. top50k)
-    # the task is "given the subset, reconstruct the rest" and the subset is always visible
-    use_masks = input_spec == "all"
-    batcher = Batcher(data, model, cfg, dev, use_masks=use_masks)
-    rng = np.random.default_rng([SEED, step])
-    log = open(run_dir / "log.tsv", "a")
-    model.train()
-    n_steps = step + 20 if args.bench else cfg["steps"]
-    t0 = time.time()
-    while step < n_steps:
-        for grp in opt.param_groups:
-            grp["lr"] = lr_at(step, cfg)
-        rows = rng.choice(train_rows, size=cfg["batch"], replace=False)
-        z_vis, vis_idx, meta, target, lm = batcher.make(rows)
-        with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_enabled):
-            pred = model(z_vis, vis_idx, meta)
-        se, cnt = masked_se(pred, target, lm)
-        loss = se / cnt.clamp(min=1)
+    total, n_batches = 0.0, 0
+    for batch in loader:
+        for group in opt.param_groups:
+            group["lr"] = cfg["lr"] * lr_scale(step, total_steps, cfg)
+        with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_dtype is not None):
+            loss = model.loss(batch)
         if not torch.isfinite(loss):
-            print(f"WARNING: non-finite loss at step {step}, skipping optimizer step", flush=True)
+            print(f"  WARNING: non-finite loss at step {step}, batch skipped", flush=True)
             opt.zero_grad(set_to_none=True)
             step += 1
             continue
         opt.zero_grad(set_to_none=True)
-        if use_scaler:
-            scaler.scale(loss).backward()
+        scaler.scale(loss).backward()
+        if cfg["clip_grad"]:
             scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            scaler.step(opt)
-            scaler.update()
-        else:
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["clip_grad"])
+        scaler.step(opt)
+        scaler.update()
+        total += float(loss.detach())
+        n_batches += 1
         step += 1
+    return total / max(n_batches, 1), step
 
-        if args.bench and step == n_steps - 10:
-            if dev.type == "cuda":
-                torch.cuda.synchronize()
-            t0 = time.time()
-        if step % 50 == 0 and not args.bench:
-            print(f"step {step} loss {loss.item():.4f} lr {lr_at(step, cfg):.2e} "
-                  f"{(time.time() - t0) / 50:.2f}s/step", flush=True)
-            t0 = time.time()
-        if not args.bench and (step % cfg["eval_every"] == 0 or step == n_steps):
-            vz, vb = validate(model, batcher, val_rows, cfg, amp_enabled, amp_dtype)
-            print(f"  val z-mse {vz:.4f} beta-rmse {vb:.4f}", flush=True)
-            log.write(f"{step}\t{loss.item():.5f}\t{vz:.5f}\t{vb:.5f}\n")
-            log.flush()
-            if vz < best:
-                best = vz
-                save_checkpoint(run_dir / "best.pt", model, input_spec, {"step": step, "val": vz})
-        if not args.bench and (step % cfg["ckpt_every"] == 0 or step == n_steps):
-            save_checkpoint(last, model, input_spec, {
-                "step": step, "best": best, "opt": opt.state_dict(), "scaler": scaler.state_dict()})
 
-    if args.bench:
-        if dev.type == "cuda":
-            torch.cuda.synchronize()
-        mem = torch.cuda.max_memory_allocated() / 2**30 if dev.type == "cuda" else float("nan")
-        per = (time.time() - t0) / 10
-        print(f"BENCH {per:.3f} s/step | peak GPU memory {mem:.1f} GiB | "
-              f"{cfg['steps']} steps would take {per * cfg['steps'] / 3600:.1f} h")
+# --------------------------------------------------------------------------
+# MAIN
+# --------------------------------------------------------------------------
+def main():
+    args, cls, defaults = parse_args()
+    model_cfg = {k: getattr(args, k) for k in defaults["model"]}
+    train_cfg = {k: getattr(args, k) for k in defaults["train"]}
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    amp_dtype, use_scaler = resolve_amp(train_cfg["amp"], args.amp_dtype, dev)
+    torch.manual_seed(SEED)
+    run_dir = args.runs_dir / args.run
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    data = MethylationData.load(args.data_dir, splits=["train", "val"])
+    panel = load_panel(data.cpg, args.ranking, args.k)
+    train_ds = MethylationDataset(data, "train", panel)
+    val_ds = MethylationDataset(data, "val", panel)
+    train_loader = DataLoader(train_ds, batch_size=train_cfg["batch"], shuffle=True,
+                              num_workers=args.workers)
+    val_loader = DataLoader(val_ds, batch_size=train_cfg["batch"], num_workers=args.workers)
+
+    model = cls(train_ds, **model_cfg).to(dev)
+    n_par = sum(p.numel() for p in model.parameters())
+    steps_per_epoch = len(train_loader)
+    total_steps = train_cfg["epochs"] * steps_per_epoch
+    print(f"device {dev} (precision {amp_dtype or 'fp32'}) | {model.name}: {n_par:,} parameters\n"
+          f"panel {args.ranking.name} k={args.k}: {len(train_ds.panel_idx)} CpGs | "
+          f"targets {len(train_ds.target_idx)} | train {len(train_ds)} val {len(val_ds)} | "
+          f"{steps_per_epoch} steps per epoch", flush=True)
+    (run_dir / "config.json").write_text(json.dumps(
+        {"model": args.model, "panel": f"tsv:{args.ranking}:{args.k}", "n_panel":
+         len(train_ds.panel_idx), "n_targets": len(train_ds.target_idx), "n_parameters": n_par,
+         "amp_dtype": str(amp_dtype), "model_cfg": model_cfg, "train_cfg": train_cfg}, indent=2))
+
+    opt = torch.optim.AdamW(model.parameters(), lr=train_cfg["lr"],
+                            weight_decay=train_cfg["weight_decay"])
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+    epoch, step, best, best_epoch = 0, 0, float("inf"), 0
+    last = run_dir / "last.pt"
+    if last.exists():                                   # the cluster limits a job to 24 h
+        ck = torch.load(last, map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        if use_scaler and ck.get("scaler") is not None:
+            scaler.load_state_dict(ck["scaler"])
+        epoch, step, best, best_epoch = ck["epoch"], ck["step"], ck["best"], ck["best_epoch"]
+        print(f"resumed from epoch {epoch} (best {best:.5f} at epoch {best_epoch})", flush=True)
+
+    log = open(run_dir / "log.tsv", "a")
+    if log.tell() == 0:
+        log.write("epoch\ttrain_mse_z\tval_zmse\tval_beta_rmse\tseconds\n")
+    t0 = time.time()
+    while epoch < train_cfg["epochs"] and epoch - best_epoch < train_cfg["patience"]:
+        epoch += 1
+        torch.manual_seed(SEED + epoch)         # shuffle, dropout: the same also after a resume
+        train_mse, step = train_epoch(model, train_loader, opt, scaler, train_cfg, step,
+                                      total_steps, amp_dtype)
+        val_zmse, val_beta = validate(model, val_loader, amp_dtype)
+        seconds = time.time() - t0
+        print(f"epoch {epoch:3d}  train mse(z) {train_mse:.5f}  val z-mse {val_zmse:.5f}  "
+              f"val beta-rmse {val_beta:.5f}  ({seconds:.0f}s)", flush=True)
+        log.write(f"{epoch}\t{train_mse:.5f}\t{val_zmse:.5f}\t{val_beta:.5f}\t{seconds:.0f}\n")
+        log.flush()
+        if val_zmse < best:
+            best, best_epoch = val_zmse, epoch
+            model.save(run_dir / "best.pt", epoch=epoch, val_zmse=val_zmse,
+                       val_beta_rmse=val_beta)
+        model.save(last, epoch=epoch, step=step, best=best, best_epoch=best_epoch,
+                   opt=opt.state_dict(), scaler=scaler.state_dict() if use_scaler else None)
     log.close()
+    if epoch < train_cfg["epochs"]:
+        print(f"early stop: no improvement for {train_cfg['patience']} epochs")
+    print(f"\nbest epoch {best_epoch}, validation z-MSE {best:.5f} -> {run_dir / 'best.pt'}")
 
 
 if __name__ == "__main__":

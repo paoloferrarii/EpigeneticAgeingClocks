@@ -1,18 +1,17 @@
 # IEEE report (CS-433 ML4Science)
 
-Main deliverable: `groupML4Science-submission.tex` (+ `literature.bib`).
-Keep `IEEEtran.cls` / `IEEEtran.bst` unchanged. Template reference:
-`latex-template.tex` (do not overwrite).
+Main deliverable: `report_merged.tex` (+ `literature.bib`).
+Keep `IEEEtran.cls` / `IEEEtran.bst` unchanged.
 
 ## Compile
 
 From this directory (TeX Live / MacTeX):
 
 ```bash
-pdflatex groupML4Science-submission
-bibtex groupML4Science-submission
-pdflatex groupML4Science-submission
-pdflatex groupML4Science-submission
+pdflatex report_merged
+bibtex report_merged
+pdflatex report_merged
+pdflatex report_merged
 ```
 
 On SCITAS (no system TeX), tectonic works after
@@ -22,38 +21,25 @@ On SCITAS (no system TeX), tectonic works after
 ssh kl009 'source ~/miniconda3/etc/profile.d/conda.sh && \
  conda activate texreport && \
  cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/docs/report && \
- tectonic groupML4Science-submission.tex'
+ tectonic report_merged.tex'
 ```
 
-## Figures (`figures/`)
+## Figures
 
-| File | Role |
-|------|------|
-| `fig_pipeline.pdf` | Pipeline schematic |
-| `fig_model_comparison.pdf` | Ridge / KNN / neural vs $K$ |
-| `fig_proxy_ranking.pdf` | Panel proxy ranking @50k |
-| `fig_clock_incomplete_fills.pdf` | Zero vs median fills (main) |
-| `fig_clock_pred_vs_age.png` | Pred vs age sanity (appendix) |
-| `fig_ridge_weight_ablation.pdf` | Ridge |w| mass + query ablation (appendix) |
-
-Regenerate (on **kl009**, not login):
+`figures/` holds the PDFs the report includes. They are drawn by the scripts of
+[`fig_scripts/`](fig_scripts/README.md), which write to `fig_scripts/fig_result/`:
 
 ```bash
-ssh kl009 'cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry && \
- python docs/report/make_report_figures.py'
+python docs/report/fig_scripts/make_figures.py
 ```
 
-## Authoritative numbers
-
-- Reconstruction: `../../05_imputation/risultati_25k_50k_100k.csv`,
- `../../05_imputation/risultati_baselines.md`
-- Clock / policy / gold: `../../results/eval/*.csv`,
- `../../docs/eval/week_results.md`
-- Closed-loop ages (ridge + neural): 
- `../../data/05_imputation/runs/_clock_ages_summary/*/eval_ewas_test.csv`
-- Disease after recon (matched n=412): 
- `../../results/eval/disease_GSE42861_ewas_complete_matched.csv`, 
- `../../results/eval/disease_GSE42861_reconstructed_ridge50k.csv`
+| File | Content | Script |
+|------|---------|--------|
+| `fig_qc_before_after` | sample quality control | `fig_scripts/quality_control.py` |
+| `fig_architecture` | transformer schematic | `fig_scripts/architecture.py` |
+| `fig_training_curves` | transformer ablations | `fig_scripts/training.py` |
+| `fig_clock_methods_100k` | Horvath age, 100k panel | `fig_scripts/clocks.py` |
+| `fig_clock_methods` | Horvath age, all panel sizes | `fig_scripts/clocks.py` |
 
 ## Submission checklist (mlcourse.epfl.ch)
 

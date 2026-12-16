@@ -3,8 +3,8 @@
 
 Source: Zhou et al., InfiniumAnnotation (github.com/zhou-lab/InfiniumAnnotationV1):
   HM450.hg19.manifest   probe positions on hg19 (the 450K universe)
-  EPIC.hg19.manifest    which 450K probes exist on EPIC (scenario "epic")
-  HM27.hg19.manifest    which 450K probes exist on 27K  (scenario "27k")
+  EPIC.hg19.manifest    which 450K probes exist on EPIC (panel diagnostics)
+  HM27.hg19.manifest    which 450K probes exist on 27K  (panel diagnostics)
   HM450.hg38.mask       recommended probe mask (M_general: SNPs, cross-hybridization, ...)
 
 Output: config.ANNOT_TABLE, one row per CpG of the universe, sorted by chromosome and position:

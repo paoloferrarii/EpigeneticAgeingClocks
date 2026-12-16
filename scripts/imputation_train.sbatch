@@ -1,8 +1,8 @@
 #!/bin/bash
-# Cluster-agnostic SLURM worker for Phase B CpGImputer training (Kuma or Izar).
+# Cluster-agnostic SLURM worker for the imputer training (Kuma or Izar).
 # Submit via: bash scripts/submit_feature_selection.sh --script scripts/imputation_train.sbatch \
 #             --name imp-50k-cluster --mem 64G --time 24:00:00 -- \
-#             --run imp_50k_cluster --feature-ranking <path.tsv> --top-k 50000 --amp-dtype auto
+#             --model transformer --run imp_50k_cluster --ranking <path.tsv> --k 50000 --amp-dtype auto
 #SBATCH --job-name=imp-train
 #SBATCH --output=logs/%x-%j.out
 #SBATCH --error=logs/%x-%j.err

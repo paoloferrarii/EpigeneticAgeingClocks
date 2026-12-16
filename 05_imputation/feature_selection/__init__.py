@@ -1,1 +1,1 @@
-"""CpG feature selection study for the EWAS blood imputation benchmark."""
+"""The four rankings of the CpGs from which the input panels are taken (run_rankings.py)."""

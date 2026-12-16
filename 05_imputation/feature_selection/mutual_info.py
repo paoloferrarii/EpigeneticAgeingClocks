@@ -1,36 +1,55 @@
-"""Method 2 — GPU Quantile-Binned MI Relevance + Batched Gaussian-Copula mRMR."""
-from __future__ import annotations
+"""mi_mrmr_diff_lam2.0: informative CpGs that do not repeat each other (mRMR).
 
-import time
-from pathlib import Path
+    relevance    mean mutual information (MI) with N_ANCHORS reference CpGs, on quantile bins
+    redundancy   mean MI with the CpGs already selected, through a Gaussian copula:
+                 MI = -0.5 * log(1 - r^2)
+At each step the CpG with the highest relevance - LAMBDA * redundancy is selected.
+"""
+from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from scipy.stats import spearmanr
 
-from .common import (
-    DEFAULT_MAX_NA,
-    MIN_SD_EPS,
-    TimingLogger,
-    TrainBundle,
-    build_full_ranking,
-    reset_gpu_peak,
-    stratified_anchor_indices,
-    write_ranking,
-)
+from .common import EPS, TrainData
+
+LAMBDA = 2.0            # weight of the redundancy
+POOL = 150_000          # mRMR selects among the POOL candidates with the highest relevance
+BATCH = 64              # picks between two updates of the redundancy
+N_BINS = 8
+N_ANCHORS = 5_000
+N_SAMPLES = 5_000       # train samples used for the relevance
 
 
-def _sample_rows(n_train: int, n_samples: int, seed: int) -> np.ndarray:
-    if n_samples <= 0 or n_samples >= n_train:
-        return np.arange(n_train, dtype=np.int64)
-    return np.sort(np.random.default_rng(seed).choice(n_train, size=n_samples, replace=False).astype(np.int64))
+# --------------------------------------------------------------------------
+# RELEVANCE
+# --------------------------------------------------------------------------
+def reference_cpgs(cpg: pd.DataFrame, n_anchors: int, seed: int) -> np.ndarray:
+    """Sample of the measured CpGs, stratified by chromosome, local CpG density and variance."""
+    rng = np.random.default_rng(seed)
+    pool = np.flatnonzero(cpg["n_obs"].to_numpy(np.int64) > 0)
+    if n_anchors >= len(pool):
+        return np.sort(pool)
+    sd = np.nan_to_num(cpg["sd"].to_numpy(np.float64)[pool], nan=0.0)
+    vdec = pd.qcut(pd.Series(sd).rank(method="first"), q=10, labels=False).to_numpy()
+    ch = cpg["chrom_idx"].to_numpy(np.int64)[pool]
+    dens = np.nan_to_num(cpg["dens_2k"].to_numpy(np.float64)[pool], nan=0.0)
+    dbin = np.digitize(dens, [1, 5, 15])
+    strata = ch * 100 + dbin * 10 + vdec
+    uniq, counts = np.unique(strata, return_counts=True)
+    exact = counts * (n_anchors / float(len(pool)))
+    alloc = np.minimum(np.floor(exact).astype(np.int64), counts)
+    rem = n_anchors - int(alloc.sum())
+    if rem > 0:
+        alloc[np.argsort(-np.where(alloc < counts, exact - alloc, -1.0))[:rem]] += 1
+    chosen = [rng.choice(pool[strata == s], size=int(k), replace=False) for s, k in zip(uniq, alloc) if k > 0]
+    return np.sort(np.concatenate(chosen).astype(np.int64))
 
 
 @torch.no_grad()
-def _onehot_quantile_bins(x: torch.Tensor, n_bins: int) -> torch.Tensor:
-    """Quantile-bin observed entries of x (N, C) into B bins (-1 for NaN) -> (N, C * B) float32."""
+def one_hot_bins(x: torch.Tensor, n_bins: int = N_BINS) -> torch.Tensor:
+    """One-hot of the quantile bin of every value: x (N, C) -> (N, C * n_bins), all 0 for NaN."""
     valid = ~torch.isnan(x)
     n_obs = valid.sum(dim=0).clamp(min=1)
     sorted_v, _ = torch.sort(torch.where(valid, x, torch.full_like(x, float("inf"))), dim=0)
@@ -43,8 +62,11 @@ def _onehot_quantile_bins(x: torch.Tensor, n_bins: int) -> torch.Tensor:
 
 
 @torch.no_grad()
-def _binned_mi_mm(Hc: torch.Tensor, Ht: torch.Tensor, nc: int, nt: int, n_bins: int, min_obs: int = 20) -> tuple[torch.Tensor, torch.Tensor]:
-    """Exact pairwise Miller-Madow MI (nc, nt) and validity mask from one-hot bin matrices."""
+def binned_mi(Hc: torch.Tensor, Ht: torch.Tensor, n_bins: int = N_BINS,
+              min_obs: int = 20) -> tuple[torch.Tensor, torch.Tensor]:
+    """MI of every pair of CpGs from their one-hot bins, with the Miller-Madow correction for the
+    finite sample, and whether the pair has at least min_obs samples measured in both."""
+    nc, nt = Hc.shape[1] // n_bins, Ht.shape[1] // n_bins
     cnt = (Hc.T @ Ht).reshape(nc, n_bins, nt, n_bins).permute(0, 2, 1, 3)
     n_jt = cnt.sum(dim=(-2, -1))
     nx, ny = cnt.sum(dim=-1, keepdim=True), cnt.sum(dim=-2, keepdim=True)
@@ -55,69 +77,40 @@ def _binned_mi_mm(Hc: torch.Tensor, Ht: torch.Tensor, nc: int, nt: int, n_bins: 
 
 
 @torch.no_grad()
-def run_mi_relevance(
-    bundle: TrainBundle,
-    out_dir: Path,
-    timings: TimingLogger,
-    dev: torch.device,
-    max_na: float = DEFAULT_MAX_NA,
-    n_bins: int = 8,
-    n_anchors: int = 5_000,
-    n_mi_samples: int = 5_000,
-    cand_chunk: int = 512,
-    anchor_chunk: int = 1_000,
-    seed: int = 0,
-    name: str = "mi_relevance",
-) -> tuple[pd.DataFrame, np.ndarray]:
-    reset_gpu_peak(dev)
-    t0 = time.perf_counter()
-    cand = bundle.candidate_mask(max_na=max_na)
-    cand_idx = np.flatnonzero(cand)
-    rows = _sample_rows(bundle.n_train, n_mi_samples, seed)
-    anc = stratified_anchor_indices(bundle.cpg, n_anchors, seed=seed + 1)
-    anc = anc[bundle.sd[anc] >= MIN_SD_EPS]
-    t_prep = time.perf_counter() - t0
-
-    t1 = time.perf_counter()
-    sum_mi, cnt = np.zeros(len(cand_idx), dtype=np.float64), np.zeros(len(cand_idx), dtype=np.int64)
-    for a in range(0, len(anc), anchor_chunk):
-        ac = anc[a:a + anchor_chunk]
-        Ht = _onehot_quantile_bins(torch.as_tensor(bundle.X_train[np.ix_(rows, ac)], dtype=torch.float32, device=dev), n_bins)
-        ac_t = torch.as_tensor(ac, dtype=torch.int64, device=dev)
-        for c in range(0, len(cand_idx), cand_chunk):
-            cc = cand_idx[c:c + cand_chunk]
-            Hc = _onehot_quantile_bins(torch.as_tensor(bundle.X_train[np.ix_(rows, cc)], dtype=torch.float32, device=dev), n_bins)
-            mi_mm, ok = _binned_mi_mm(Hc, Ht, len(cc), len(ac), n_bins)
-            ok &= torch.as_tensor(cc, dtype=torch.int64, device=dev)[:, None] != ac_t[None, :]
-            sum_mi[c:c + len(cc)] += torch.where(ok, mi_mm, 0.0).sum(dim=1).double().cpu().numpy()
-            cnt[c:c + len(cc)] += ok.sum(dim=1).cpu().numpy()
-        del Ht
-        if dev.type == "cuda":
-            torch.cuda.empty_cache()
-
-    if dev.type == "cuda":
-        torch.cuda.synchronize(dev)
-    rel = np.full(bundle.n_cpg, np.nan, dtype=np.float64)
-    rel[cand_idx] = np.where(cnt > 0, sum_mi / np.maximum(cnt, 1), 0.0)
-    t_score = time.perf_counter() - t1
-
-    t2 = time.perf_counter()
-    df = build_full_ranking(bundle.cpg, cand, scores=rel)
-    t_sel = time.perf_counter() - t2
-    write_ranking(df, out_dir / f"{name}.tsv")
-    timings.record(name, t_prep, t_score, t_sel, dev, int(cand.sum()), f"B={n_bins}, anchors={len(anc)}, N_mi={len(rows)}")
-    return df, rel
+def relevance(data: TrainData, seed: int, chunk: int = 512, anchor_chunk: int = 1_000) -> np.ndarray:
+    """Mean MI of each candidate with the reference CpGs."""
+    n, cand, dev = len(data.X), data.candidates, data.device
+    rows = np.arange(n)
+    if n > N_SAMPLES:
+        rows = np.sort(np.random.default_rng(seed).choice(n, size=N_SAMPLES, replace=False))
+    anchors = reference_cpgs(data.cpg, N_ANCHORS, seed + 1)
+    anchors = anchors[data.sd[anchors] >= EPS]
+    total, count = np.zeros(len(cand)), np.zeros(len(cand), np.int64)
+    for a in range(0, len(anchors), anchor_chunk):
+        ac = anchors[a:a + anchor_chunk]
+        Ht, ac_t = one_hot_bins(data.tensor(ac, rows)), torch.as_tensor(ac, device=dev)
+        for c in range(0, len(cand), chunk):
+            cc = cand[c:c + chunk]
+            mi, ok = binned_mi(one_hot_bins(data.tensor(cc, rows)), Ht)
+            ok &= torch.as_tensor(cc, device=dev)[:, None] != ac_t[None, :]      # not with itself
+            total[c:c + len(cc)] += torch.where(ok, mi, 0.0).sum(dim=1).double().cpu().numpy()
+            count[c:c + len(cc)] += ok.sum(dim=1).cpu().numpy()
+    return total / np.maximum(count, 1)
 
 
+# --------------------------------------------------------------------------
+# SELECTION
+# --------------------------------------------------------------------------
 @torch.no_grad()
-def _normal_scores(bundle: TrainBundle, cols: np.ndarray, dev: torch.device, chunk: int = 4_096) -> torch.Tensor:
-    """Exact midrank van der Waerden normal-scores transform -> unit-L2 (N_train, C) float32."""
-    n = bundle.n_train
+def normal_scores(data: TrainData, cols: np.ndarray, chunk: int = 4_096) -> torch.Tensor:
+    """Ranks of each CpG mapped to a standard normal, centred, missing = 0, norm 1 (samples x
+    CpGs): the product of two columns is the correlation of their Gaussian copula."""
+    n, dev = len(data.X), data.device
     out = torch.empty((n, len(cols)), dtype=torch.float32, device=dev)
     ar = torch.arange(n, device=dev, dtype=torch.float32)[:, None]
     for a in range(0, len(cols), chunk):
         cc = cols[a:a + chunk]
-        x = torch.as_tensor(bundle.X_train[:, cc], dtype=torch.float32, device=dev)
+        x = data.tensor(cc)
         ok = ~torch.isnan(x)
         n_obs = ok.sum(dim=0).clamp(min=1).float()
         inf = torch.full_like(x, float("inf"))
@@ -130,31 +123,16 @@ def _normal_scores(bundle: TrainBundle, cols: np.ndarray, dev: torch.device, chu
         g = torch.where(ok, torch.special.ndtri(u), 0.0)
         g = torch.where(ok, g - (g.sum(dim=0) / n_obs)[None, :], 0.0)
         norm = torch.linalg.norm(g, dim=0)
-        out[:, a:a + len(cc)] = torch.where((norm > MIN_SD_EPS)[None, :], g / norm.clamp(min=MIN_SD_EPS)[None, :], 0.0)
+        out[:, a:a + len(cc)] = torch.where((norm > EPS)[None, :], g / norm.clamp(min=EPS)[None, :], 0.0)
     return out
 
 
 @torch.no_grad()
-def _copula_agreement(bundle: TrainBundle, pool_cols: np.ndarray, G: torch.Tensor, dev: torch.device, n_bins: int, n_mi_samples: int, seed: int) -> float:
-    m = min(500, len(pool_cols))
-    if m < 5:
-        return float("nan")
-    loc = np.sort(np.random.default_rng(seed + 99).choice(len(pool_cols), size=m, replace=False))
-    rows = _sample_rows(bundle.n_train, n_mi_samples, seed)
-    H = _onehot_quantile_bins(torch.as_tensor(bundle.X_train[np.ix_(rows, pool_cols[loc])], dtype=torch.float32, device=dev), n_bins)
-    mi_h, ok = _binned_mi_mm(H, H, m, m, n_bins)
-    Gs = G[:, torch.as_tensor(loc, dtype=torch.long, device=dev)]
-    rho = (Gs.T @ Gs).clamp(-1.0 + 1e-6, 1.0 - 1e-6)
-    mi_c = -0.5 * torch.log1p(-rho * rho)
-    tri = torch.triu(torch.ones((m, m), dtype=torch.bool, device=dev), diagonal=1) & ok
-    r = float(spearmanr(mi_h[tri].cpu().numpy(), mi_c[tri].cpu().numpy()).statistic) if int(tri.sum()) >= 10 else float("nan")
-    print(f"[mi_mrmr] copula vs binned MI ({m} CpGs): Spearman r = {r:.4f}", flush=True)
-    return r
-
-
-@torch.no_grad()
-def _batched_mrmr(G: torch.Tensor, rel: torch.Tensor, k_sel: int, b_size: int, mode: str, lam: float) -> tuple[np.ndarray, np.ndarray]:
-    """Mini-batched mRMR selecting b mutually non-redundant CpGs per GPU redundancy update."""
+def mrmr(G: torch.Tensor, rel: torch.Tensor, k_sel: int) -> tuple[np.ndarray, np.ndarray]:
+    """Selects k_sel columns of G (normal_scores), each with the highest
+    relevance - LAMBDA * (mean MI with the CpGs already selected).
+    The redundancy of the whole pool is updated every BATCH picks; inside a batch it is updated
+    only for a short list of the best CpGs."""
     n_pool, dev = G.shape[1], G.device
     k_sel = min(k_sel, n_pool)
     used = torch.zeros(n_pool, dtype=torch.bool, device=dev)
@@ -164,12 +142,11 @@ def _batched_mrmr(G: torch.Tensor, rel: torch.Tensor, k_sel: int, b_size: int, m
     def objective(r: torch.Tensor, rs: torch.Tensor, n_done: int) -> torch.Tensor:
         if n_done == 0:
             return r.clone()
-        rm = rs / float(n_done)
-        return (r - lam * rm) if mode == "diff" else (r / (1e-6 + lam * rm))
+        return r - LAMBDA * (rs / float(n_done))
 
     done = 0
     while done < k_sel:
-        b = min(b_size, k_sel - done)
+        b = min(BATCH, k_sel - done)
         sc = objective(rel, red_sum, done).masked_fill(used, float("-inf"))
         _, short = torch.topk(sc, k=min(max(4 * b, b), n_pool - done))
         Gs = G[:, short]
@@ -196,64 +173,13 @@ def _batched_mrmr(G: torch.Tensor, rel: torch.Tensor, k_sel: int, b_size: int, m
     return chosen, scores_out
 
 
-@torch.no_grad()
-def run_mi_mrmr(
-    bundle: TrainBundle,
-    rel_scores: np.ndarray,
-    out_dir: Path,
-    timings: TimingLogger,
-    dev: torch.device,
-    max_na: float = DEFAULT_MAX_NA,
-    pool_size: int = 150_000,
-    k_select: int = 100_000,
-    batch_size: int = 64,
-    n_bins: int = 8,
-    n_mi_samples: int = 5_000,
-    variants: list[tuple[str, str, float]] | None = None,
-    seed: int = 0,
-) -> dict[str, pd.DataFrame]:
-    variants = variants or [
-        ("mi_mrmr", "diff", 1.0),
-        ("mi_mrmr_diff_lam0.5", "diff", 0.5),
-        ("mi_mrmr_diff_lam2.0", "diff", 2.0),
-        ("mi_mrmr_quot", "quot", 1.0),
-    ]
-    reset_gpu_peak(dev)
-    t0 = time.perf_counter()
-    cand = bundle.candidate_mask(max_na=max_na)
-    cand_idx = np.flatnonzero(cand)
-    order = np.argsort(-np.nan_to_num(rel_scores[cand_idx], nan=-np.inf), kind="mergesort")
-    scand, srel = cand_idx[order], np.nan_to_num(rel_scores[cand_idx], nan=-np.inf)[order]
-    n_pool = min(pool_size, len(scand))
-    pool_cols, rest_cols, rest_rel = scand[:n_pool], scand[n_pool:], srel[n_pool:]
-
-    G = _normal_scores(bundle, pool_cols, dev)
-    rel_t = torch.as_tensor(srel[:n_pool], dtype=torch.float32, device=dev)
-    r_cop = _copula_agreement(bundle, pool_cols, G, dev, n_bins, n_mi_samples, seed)
-    if dev.type == "cuda":
-        torch.cuda.synchronize(dev)
-    t_prep = time.perf_counter() - t0
-
-    out = {}
-    for i, (name, mode, lam) in enumerate(variants):
-        t1 = time.perf_counter()
-        loc, lsc = _batched_mrmr(G, rel_t, min(k_select, n_pool), batch_size, mode, lam)
-        if dev.type == "cuda":
-            torch.cuda.synchronize(dev)
-        t_sel = time.perf_counter() - t1
-        mask = np.zeros(n_pool, dtype=bool)
-        mask[loc] = True
-        unsel = np.flatnonzero(~mask)
-        df = build_full_ranking(
-            bundle.cpg, cand,
-            cand_order=np.concatenate([pool_cols[loc], pool_cols[unsel], rest_cols]),
-            ordered_scores=np.concatenate([lsc, srel[:n_pool][unsel], rest_rel]),
-        )
-        write_ranking(df, out_dir / f"{name}.tsv")
-        timings.record(name, t_prep if i == 0 else 0.0, 0.0, t_sel, dev, int(cand.sum()), f"mode={mode}, lam={lam}, pool={n_pool}, k={len(loc)}, copula_r={r_cop:.3f}")
-        out[name] = df
-
-    del G, rel_t
-    if dev.type == "cuda":
-        torch.cuda.empty_cache()
-    return out
+def rank_mi_mrmr(data: TrainData, depth: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """The first `depth` CpGs are selected by mRMR, the others follow by relevance."""
+    rel = relevance(data, seed)
+    by_rel = np.argsort(-rel, kind="mergesort")
+    cand, rel = data.candidates[by_rel], rel[by_rel]
+    n_pool = min(POOL, len(cand))
+    G = normal_scores(data, cand[:n_pool])
+    picks, score = mrmr(G, torch.as_tensor(rel[:n_pool], dtype=torch.float32, device=data.device), depth)
+    others = np.setdiff1d(np.arange(len(cand)), picks)
+    return np.concatenate([cand[picks], cand[others]]), np.concatenate([score, rel[others]])

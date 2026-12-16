@@ -14,7 +14,7 @@ Use QoS `build` (allows 0 GPU):
 ```bash
 cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 mkdir -p logs
-sbatch scripts/izar_select_download.sbatch
+sbatch scripts/izar_download_raw.sh
 squeue -u "$USER"
 ```
 
