@@ -25,8 +25,8 @@ panel_of() {
 
 mlp_name() { echo "mlp_$1_$2k"; }           # <ranking> <k>
 
-transformer_name() {                        # <ranking> <k> <d>
-  if [[ "$2" == 50 ]]; then echo "$1_d$3"; else echo "$1_k$2_d$3"; fi
+transformer_name() {                        # <ranking> <k>
+  if [[ "$2" == 50 ]]; then echo "$1_d16"; else echo "$1_k$2_d16"; fi
 }
 
 echo "[job] host=$(hostname) job=${SLURM_JOB_ID:-local} task=${SLURM_ARRAY_TASK_ID:-none}"

@@ -1,6 +1,5 @@
 #!/bin/bash
-# Step 5: test evaluation of the 12 MLPs and the 24 transformers -> results/imputation/
-# The ablations are compared on validation only, with the log.tsv of their training.
+# Step 5: test evaluation of the 12 MLPs and the 12 transformers -> results/imputation/
 # Usage: sbatch scripts/imputation/05_evaluate.sbatch
 #        sbatch scripts/imputation/05_evaluate.sbatch --runs <run> ... --out-dir <dir>
 #SBATCH --job-name=imp-evaluate
@@ -23,8 +22,7 @@ fi
 RUNS=()
 for i in {0..11}; do
   panel_of "$i"
-  RUNS+=("$(mlp_name "$RANKING" "$K")" "$(transformer_name "$RANKING" "$K" 16)"
-         "$(transformer_name "$RANKING" "$K" 32)")
+  RUNS+=("$(mlp_name "$RANKING" "$K")" "$(transformer_name "$RANKING" "$K")")
 done
 for run in "${RUNS[@]}"; do                 # stop before the long part if a training is missing
   [[ -f "$RUNS_DIR/$run/best.pt" ]] || { echo "missing: $RUNS_DIR/$run/best.pt" >&2; MISSING=1; }

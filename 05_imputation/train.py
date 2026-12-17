@@ -7,7 +7,7 @@ over the train split with AdamW, and both stop early when the validation z-MSE h
 for `patience` epochs.
 
 Defaults: config.MLP_CONFIG / config.TRANSFORMER_CONFIG (the runs of the report). Every value of
-their "model" and "train" sections can be overridden from the command line, e.g. --d 32 --heads 4.
+their "model" and "train" sections can be overridden from the command line, e.g. --d 64 --heads 4.
 
 Written in <runs-dir>/<run>/:
     config.json   model name, panel and the two configurations, for evaluate.py

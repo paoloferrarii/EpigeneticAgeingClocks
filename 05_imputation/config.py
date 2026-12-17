@@ -74,7 +74,7 @@ MLP_CONFIG = dict(
 )
 TRANSFORMER_CONFIG = dict(
     model=dict(
-        d=16,                  # token width (Appendix d=32: --d 32 --heads 4)
+        d=16,                  # token width
         heads=2,
         layers=3,              # encoder blocks, on the panel CpGs
         dec_layers=1,          # decoder blocks, on all the CpGs of the universe

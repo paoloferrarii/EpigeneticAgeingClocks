@@ -37,7 +37,6 @@ python docs/report/fig_scripts/make_figures.py
 |------|---------|--------|
 | `fig_qc_before_after` | sample quality control | `fig_scripts/quality_control.py` |
 | `fig_architecture` | transformer schematic | `fig_scripts/architecture.py` |
-| `fig_training_curves` | transformer ablations | `fig_scripts/training.py` |
 | `fig_clock_methods_100k` | Horvath age, 100k panel | `fig_scripts/clocks.py` |
 | `fig_clock_methods` | Horvath age, all panel sizes | `fig_scripts/clocks.py` |
 

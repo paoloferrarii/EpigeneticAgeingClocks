@@ -2,7 +2,6 @@
 
     results/<name>.csv              one row of metrics (evaluate.py, ridge_meta_regressions.py)
     results/<name>_clock_ages.csv   clock ages per sample, true (_complete) and reconstructed
-    runs/<run>/log.tsv              one row per epoch (train.py)
     explore/sample_qc.tsv           one row per sample (explore_ewas.py)
 
 `<name>` is the name of the run for a trained model (train.py --run) and
@@ -17,7 +16,6 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RESULTS_DIR = REPO_ROOT / "results"              # evaluate.py / ridge_meta_regressions.py --out-dir
-RUNS_DIR = REPO_ROOT / "results" / "runs"        # train.py --runs-dir
 EXPLORE_DIR = REPO_ROOT / "results" / "explore"  # explore_ewas.py, folder of the sample table
 
 KS = [25, 50, 100]                               # panel sizes of the report, in thousands
@@ -45,12 +43,6 @@ def read_clock_ages(name: str, results_dir: Path = RESULTS_DIR) -> pd.DataFrame 
         return None
     ages = pd.read_csv(path, index_col=0)
     return ages[ages["age"].notna()]
-
-
-def read_log(run: str, runs_dir: Path = RUNS_DIR) -> pd.DataFrame | None:
-    """Training log of a run (one row per epoch), or None."""
-    path = runs_dir / run / "log.tsv"
-    return pd.read_csv(path, sep="\t") if path.exists() else None
 
 
 def read_sample_qc(explore_dir: Path = EXPLORE_DIR) -> pd.DataFrame | None:

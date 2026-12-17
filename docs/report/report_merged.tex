@@ -245,14 +245,6 @@ Ours ($d{=}16$) & light model & $7.8$\,M & $1/2{,}800$ \\
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_training_curves.pdf}
- \caption{Validation curves of the transformer ablations
- (mi-mRMR, $50$k) against the baseline.}
- \label{fig:curves}
-\end{figure}
-
 \subsection{Evaluation}
 All numbers are on the test split ($1{,}249$ samples). Within a panel, all
 methods are scored on the same CpGs (the transformer also on the $5$k tuning
@@ -277,10 +269,11 @@ $0.479$, against $0.519$ / $0.486$ / $0.470$ for mi-mRMR): the panel
 leaves easier targets, not more information.
 
 \subsection{Why the transformer stays behind}
-The transformer does not overfit: training and validation loss stay close and the curves
-flatten early (Fig.~\ref{fig:curves}). Better optimization helps most
-(${\approx}5\,\%$), a wider model ($d{=}64$) helps a little, and smaller groups hurt
-(Appendix~\ref{app:ablation}); none closes the gap.
+The transformer does not overfit: training and validation $z$-MSE stay close. We did
+not tune it systematically. In preliminary single-seed trials on one panel
+(mi-mRMR, $50$k), changing the optimization settings, the width or the group
+size improved validation beta RMSE by at most ${\approx}5\,\%$, and no variant
+closed the gap to ridge; a full search might narrow it further.
 
 \begin{figure*}[t]
  \centering
@@ -367,9 +360,7 @@ transformer may need more data than ridge or the MLP to pay off. About
 $7\,\%$ of sex labels are likely wrong.
 
 \textbf{Next steps.} The architecture should give every panel site a direct
-path to every target, as the MLP does, and more width: $d{=}32$ already
-improves clock ages by ${\approx}20\,\%$ at $50$k at equal RMSE
-(Appendix~\ref{app:d32}). A learning curve would show whether the gap
+path to every target, as the MLP does. A learning curve would show whether the gap
 to ridge closes with more data, and a clock-specific reconstructor is
 another follow-up.
 
@@ -481,77 +472,6 @@ the EPIC cohort GSE157131 both clocks carry a coverage warning: under
 \texttt{fail} scoring returns $n{=}0$, while \texttt{knn} and \texttt{median}
 still return plausible ages --- a silent fill hides a coverage failure. Zero-filling is not a harmless default: it pushes Hannum MAE to
 $14.9$\,y against ${\approx}4.05$\,y for the packaged median.
-
-\section{Transformer ablations}
-\label{app:ablation}
-Training and validation $z$-MSE stay close ($0.40$--$0.50$ and
-$0.49$--$0.53$) and all curves flatten well before $30$k steps
-(Fig.~\ref{fig:curves}), so the transformer underfits.
-Three single-factor runs test this on validation (Table~\ref{tab:diag}).
-Better optimization helps most (${\approx}5\,\%$), extra width a little
-(${\approx}3\,\%$), and \emph{smaller} groups hurt, so local attention is
-useful and not itself the bottleneck. None of the three comes close to ridge
-on the same panel: optimization narrows the gap, but only by a fraction of
-it.
-
-Before scaling the full sweep to a larger model, we tested width on this one
-panel; since a wider model ($d{=}64$) gains about $3\,\%$ and better optimization about
-$5\,\%$, we did not rerun the grid with a larger transformer. Width alone does
-not explain the remaining gap. We cannot exclude that a larger training set
-would help; we did not measure a learning curve.
-
-\begin{table}[t]
-\centering
-\caption{Single-factor ablations, \texttt{mi\_mrmr\_diff\_lam2.0} $K{=}50$k,
- $d{=}16$, best checkpoint on validation.}
-\label{tab:diag}
-\begin{tabular}{@{}lcc@{}}
-\toprule
-Configuration & $\beta$-RMSE & $z$-MSE \\
-\midrule
-Baseline (batch $4$, lr $10^{-4}$) & 0.0431 & 0.532 \\
-A: batch $16$, lr $3{\cdot}10^{-4}$, no dropout & \textbf{0.0411} & \textbf{0.488} \\
-B: $d{=}64$, $4$ heads & 0.0419 & 0.500 \\
-C: groups of $32$ & 0.0445 & 0.569 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-
-
-
-
-
-
-
-\section{Width ablation: $d{=}32$}
-\label{app:d32}
-Same training and evaluation as the main text, embedding width $32$
-($15.6$\,M parameters). Table~\ref{tab:d32} gives beta RMSE / $z$-MSE on
-test.
-
-\begin{table}[t]
-\centering
-\caption{Transformer $d{=}32$, test split.}
-\label{tab:d32}
-\small
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lccc@{}}
-\toprule
-Panel & $25$k & $50$k & $100$k \\
-\midrule
-mi-mRMR        & 0.0424/0.491 & 0.0408/0.466 & 0.0419/0.474 \\
-variance       & 0.0396/0.536 & 0.0362/0.511 & 0.0329/0.475 \\
-SVD/QR         & 0.0453/0.521 & 0.0435/0.493 & 0.0390/0.468 \\
-cluster-hybrid & 0.0407/0.479 & 0.0441/0.497 & 0.0359/0.456 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Against $d{=}16$, beta RMSE moves by less than $0.003$ in every cell, while
-the mean clock discrepancy at $50$k (Horvath / Hannum / PhenoAge, over the
-four panels) drops from $11.6$ / $11.1$ / $14.9$ to $9.5$ / $8.9$ / $11.8$
-years.
 
 \section{AI usage disclosure}
 We designed and ran the analyses ourselves. Claude and Cursor (Composer)
