@@ -18,7 +18,7 @@ Written in --out-dir (default results/imputation/):
                           reconstructed (_recon) vector, for the figures
 
 Usage (GPU node):
-    python 05_imputation/evaluate.py --runs svd_qr_d16 mlp_svd_qr_50k
+    python 04_imputation/evaluate.py --runs svd_qr_d16 mlp_svd_qr_50k
 """
 from __future__ import annotations
 

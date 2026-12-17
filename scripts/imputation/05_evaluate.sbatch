@@ -15,7 +15,7 @@
 set -euo pipefail
 source scripts/imputation/common.sh
 if (($#)); then                             # runs chosen from the command line
-  python -u 05_imputation/evaluate.py "$@"
+  python -u 04_imputation/evaluate.py "$@"
   exit
 fi
 
@@ -28,4 +28,4 @@ for run in "${RUNS[@]}"; do                 # stop before the long part if a tra
   [[ -f "$RUNS_DIR/$run/best.pt" ]] || { echo "missing: $RUNS_DIR/$run/best.pt" >&2; MISSING=1; }
 done
 [[ -z "${MISSING:-}" ]] || exit 1
-python -u 05_imputation/evaluate.py --runs "${RUNS[@]}" --runs-dir "$RUNS_DIR" --out-dir "$OUT_DIR"
+python -u 04_imputation/evaluate.py --runs "${RUNS[@]}" --runs-dir "$RUNS_DIR" --out-dir "$OUT_DIR"

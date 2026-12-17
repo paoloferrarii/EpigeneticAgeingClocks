@@ -17,6 +17,6 @@ source scripts/imputation/common.sh
 for i in {0..11}; do
   panel_of "$i"
   echo "=== $RANKING ${K}k"
-  python -u 05_imputation/ridge_meta_regressions.py --ranking "$RANKINGS_DIR/$RANKING.tsv" \
+  python -u 04_imputation/ridge_meta_regressions.py --ranking "$RANKINGS_DIR/$RANKING.tsv" \
     --k "${K}000" --out-dir "$OUT_DIR"
 done

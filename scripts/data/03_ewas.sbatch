@@ -17,7 +17,7 @@ set -euo pipefail
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate "${CONDA_ENV:-MLproject1}"
 umask 002                                   # files writable by the group
-python -u 05_imputation/download_annotation.py
-python -u 05_imputation/download_ewas.py
-python -u 05_imputation/build_ewas.py
-python -u 05_imputation/make_split.py
+python -u 04_imputation/download_annotation.py
+python -u 04_imputation/download_ewas.py
+python -u 04_imputation/build_ewas.py
+python -u 04_imputation/make_split.py

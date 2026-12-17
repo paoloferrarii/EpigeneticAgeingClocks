@@ -1,6 +1,6 @@
 # GEO cohorts
 
-Public blood methylation cohorts from GEO, used by the [initial experiments](../04_eval/README.md).
+Public blood methylation cohorts from GEO, used by the [initial experiments](../03_initial_experiments/README.md).
 `scripts/data/01_geo.sbatch` runs the three scripts in this order:
 
 | File | Role |

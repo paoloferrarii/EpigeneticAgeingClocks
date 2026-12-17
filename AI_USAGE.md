@@ -7,11 +7,11 @@ metrics, the runs on the cluster, and the interpretation of the results.
 
 **Written or rewritten with AI assistance, under our direction:**
 
-- **Data** (`01_data_download/`, `03_clocks/`, EWAS scripts of `05_imputation/`): parts of the
+- **Data** (`01_data_download/`, `02_clocks/`, EWAS scripts of `04_imputation/`): parts of the
   download, conversion and metadata standardization code.
-- **Reconstruction** (`05_imputation/`): drafting of the longer modules (rankings, regressions,
+- **Reconstruction** (`04_imputation/`): drafting of the longer modules (rankings, regressions,
   models, training, evaluation), then a refactoring of the whole folder.
-- **Initial experiments** (`04_eval/`): the original notebook and analyses were ours. For the
+- **Initial experiments** (`03_initial_experiments/`): the original notebook and analyses were ours. For the
   submission Claude rewrote them as one module and a shorter notebook, reusing our experiments.
 - **Slurm jobs** (`scripts/`), **figure scripts** (`docs/report/fig_scripts/`) and **READMEs**.
 - **Report**: drafting and editing of the LaTeX text.

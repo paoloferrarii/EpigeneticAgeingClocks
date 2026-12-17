@@ -16,7 +16,7 @@ Written in --out-dir (default results/imputation/): meta_<ranking>_<k>.csv,
 ridge_<ranking>_<k>.csv and their _clock_ages.csv.
 
 Usage (CPU node, about 90 GB of RAM at k = 50000):
-    python 05_imputation/ridge_meta_regressions.py --ranking <dir>/svd_qr.tsv --k 50000
+    python 04_imputation/ridge_meta_regressions.py --ranking <dir>/svd_qr.tsv --k 50000
 """
 from __future__ import annotations
 

@@ -13,5 +13,5 @@
 
 set -euo pipefail
 source scripts/imputation/common.sh
-python -u 05_imputation/ridge_meta_regressions.py --ranking "$RANKINGS_DIR/$1.tsv" \
+python -u 04_imputation/ridge_meta_regressions.py --ranking "$RANKINGS_DIR/$1.tsv" \
   --k "${2}000" --out-dir "$OUT_DIR"

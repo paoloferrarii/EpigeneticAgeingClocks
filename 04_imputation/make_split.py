@@ -24,7 +24,7 @@ Split: random inside each GSE (project_id), EWAS_VAL_FRAC / EWAS_TEST_FRAC of it
 The disease list is computed on all kept samples (disease is an input, not a target).
 
 Usage:
-    python 05_imputation/make_split.py
+    python 04_imputation/make_split.py
 """
 from __future__ import annotations
 

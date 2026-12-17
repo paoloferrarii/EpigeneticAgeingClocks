@@ -17,7 +17,7 @@ The results are in the appendix "Initial experiments" of the report.
 Run on a compute node, after `scripts/data/01_geo.sbatch` and `scripts/data/02_clocks.sbatch`:
 
 ```bash
-python 04_eval/initial_experiments.py
+python 03_initial_experiments/initial_experiments.py
 ```
 
 The three fills are the reference medians that pyaging ships (`pyaging_median`), the medians of

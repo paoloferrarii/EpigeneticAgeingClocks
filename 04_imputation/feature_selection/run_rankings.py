@@ -5,8 +5,8 @@ clocks. A panel is the first K CpGs of a ranking, K up to --depth.
 Writes <out-dir>/<ranking>.tsv (cpg_id, score, rank), one row per CpG of the universe.
 
 Usage (GPU node):
-    python 05_imputation/feature_selection/run_rankings.py
-    python 05_imputation/feature_selection/run_rankings.py --methods svd_qr cluster_hybrid_complete
+    python 04_imputation/feature_selection/run_rankings.py
+    python 04_imputation/feature_selection/run_rankings.py --methods svd_qr cluster_hybrid_complete
 """
 from __future__ import annotations
 

@@ -21,8 +21,8 @@ Outputs in <out-dir>/<table name>/ (default results/imputation/explore/samples/ 
                         docs/report/fig_scripts/quality_control.py
 
 Usage:
-    python 05_imputation/explore_ewas.py <data-dir>/samples.tsv      # before the filters
-    python 05_imputation/explore_ewas.py <data-dir>/split.tsv        # after the filters
+    python 04_imputation/explore_ewas.py <data-dir>/samples.tsv      # before the filters
+    python 04_imputation/explore_ewas.py <data-dir>/split.tsv        # after the filters
 """
 from __future__ import annotations
 

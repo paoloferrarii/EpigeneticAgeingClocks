@@ -16,4 +16,4 @@ conda activate "${CONDA_ENV:-MLproject1}"
 umask 002                                   # files writable by the group
 export HF_HUB_CACHE="${EPICLOCK_DATA:-/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data}/clocks"
 unset HF_HUB_OFFLINE
-python -u 03_clocks/download_clocks.py "$@"
+python -u 02_clocks/download_clocks.py "$@"

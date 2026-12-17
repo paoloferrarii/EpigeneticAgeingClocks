@@ -14,7 +14,7 @@ Output: config.ANNOT_TABLE, one row per CpG of the universe, sorted by chromosom
 The universe is every 450K cg/ch probe with a hg19 position on chr1-22, X, Y.
 
 Usage (needs internet: compute node, not the login node):
-    python 05_imputation/download_annotation.py
+    python 04_imputation/download_annotation.py
 """
 from __future__ import annotations
 

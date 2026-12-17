@@ -17,9 +17,9 @@ sometimes never answers a resume request at some offsets) is tried over HTTPS. A
 and its chunks are deleted. The zips are not extracted (build step reads them directly).
 
 Usage:
-    python 05_imputation/download_ewas.py                      # all bundles, 32 connections
-    python 05_imputation/download_ewas.py --workers 48
-    python 05_imputation/download_ewas.py --bundles blood      # one bundle only
+    python 04_imputation/download_ewas.py                      # all bundles, 32 connections
+    python 04_imputation/download_ewas.py --workers 48
+    python 04_imputation/download_ewas.py --bundles blood      # one bundle only
 """
 from __future__ import annotations
 

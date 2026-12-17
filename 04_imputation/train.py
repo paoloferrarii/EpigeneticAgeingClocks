@@ -16,9 +16,9 @@ Written in <runs-dir>/<run>/:
     log.tsv       one row per epoch: train MSE, validation z-MSE and beta RMSE, seconds
 
 Usage (GPU node):
-    python 05_imputation/train.py --model mlp --run mlp_svd_qr_50k \
+    python 04_imputation/train.py --model mlp --run mlp_svd_qr_50k \
         --ranking <dir>/svd_qr.tsv --k 50000
-    python 05_imputation/train.py --model transformer --run svd_qr_d16 \
+    python 04_imputation/train.py --model transformer --run svd_qr_d16 \
         --ranking <dir>/svd_qr.tsv --k 50000
 """
 from __future__ import annotations

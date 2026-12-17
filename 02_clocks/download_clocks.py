@@ -12,8 +12,8 @@ it on a compute node, not on the login node.
     export HF_HUB_CACHE=/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data/clocks
     unset HF_HUB_OFFLINE
     umask 002                                   # new files writable by the team
-    python 03_clocks/download_clocks.py         # all clocks
-    python 03_clocks/download_clocks.py wu      # only the clocks named
+    python 02_clocks/download_clocks.py         # all clocks
+    python 02_clocks/download_clocks.py wu      # only the clocks named
 
 The features CSV (columns clock, feature; default $HF_HUB_CACHE/clock_features.csv)
 keeps the rows of the clocks not named. A clock already in the cache is

@@ -13,4 +13,4 @@
 
 set -euo pipefail
 source scripts/imputation/common.sh
-python -u 05_imputation/feature_selection/run_rankings.py --out-dir "$RANKINGS_DIR" "$@"
+python -u 04_imputation/feature_selection/run_rankings.py --out-dir "$RANKINGS_DIR" "$@"

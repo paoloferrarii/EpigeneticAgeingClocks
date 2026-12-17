@@ -20,5 +20,5 @@ case "$MODEL" in
   d16) RUN="$(transformer_name "$RANKING" "$K")"; OPTIONS=(--model transformer) ;;
   *) echo "unknown model $MODEL: mlp or d16" >&2; exit 1 ;;
 esac
-python -u 05_imputation/train.py "${OPTIONS[@]}" --run "$RUN" \
+python -u 04_imputation/train.py "${OPTIONS[@]}" --run "$RUN" \
   --ranking "$RANKINGS_DIR/$RANKING.tsv" --k "${K}000" --runs-dir "$RUNS_DIR"

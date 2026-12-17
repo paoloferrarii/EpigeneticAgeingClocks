@@ -20,7 +20,7 @@ Blood = tissue matching BLOOD_PATTERN (whole blood, leukocytes, PBMC, cord blood
 cells, ...). A sample present in several bundles is read from the first bundle of BUNDLES.
 
 Usage:
-    python 05_imputation/build_ewas.py
+    python 04_imputation/build_ewas.py
 Load:
     from build_ewas import load_ewas
     data, na_cpg = load_ewas()       # data.beta (N x U memmap), data.meta, data.cpgs

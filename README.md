@@ -15,9 +15,9 @@ rankings. The report is [docs/report/report_merged.pdf](docs/report/report_merge
 | Folder | Content |
 |---|---|
 | [`01_data_download/`](01_data_download/README.md) | GEO cohorts: download, standardized CpG matrices and metadata |
-| `03_clocks/` | download of the pyaging clocks |
-| [`04_eval/`](04_eval/README.md) | initial experiments: the clocks on GEO cohorts, with and without missing CpGs |
-| [`05_imputation/`](05_imputation/README.md) | main part: EWAS blood data, rankings, the four methods and their evaluation |
+| `02_clocks/` | download of the pyaging clocks |
+| [`03_initial_experiments/`](03_initial_experiments/README.md) | initial experiments: the clocks on GEO cohorts, with and without missing CpGs |
+| [`04_imputation/`](04_imputation/README.md) | main part: EWAS blood data, rankings, the four methods and their evaluation |
 | `scripts/data/`, `scripts/imputation/` | Slurm jobs, numbered in the order in which they run |
 | [`docs/report/`](docs/report/README.md) | report and the scripts of its figures |
 | [`docs/scitas/`](docs/scitas/izar.md) | notes on the EPFL clusters (Izar, Jed, Kuma) |
@@ -26,7 +26,7 @@ Not in git, written by the scripts:
 
 | Folder | Content |
 |---|---|
-| `data/` | downloaded and prepared data, clocks, rankings, trained models (`data/05_imputation/models/`) |
+| `data/` | downloaded and prepared data, clocks, rankings, trained models; the files of `04_imputation/` are in `data/05_imputation/`, its former name, because the trained models store those paths |
 | `results/eval/` | tables of the initial experiments |
 | `results/imputation/` | metrics and clock ages of every method, and the quality control of the samples |
 | `logs/` | output of the Slurm jobs |
@@ -67,7 +67,7 @@ sbatch scripts/data/02_clocks.sbatch                    # clocks
 sbatch scripts/data/03_ewas.sbatch                      # EWAS blood data (39 GB to download) and split
 
 # 2. initial experiments (compute node) -> results/eval/
-python 04_eval/initial_experiments.py
+python 03_initial_experiments/initial_experiments.py
 
 # 3. reconstruction -> results/imputation/
 sbatch scripts/imputation/01_rankings.sbatch            # the four rankings
@@ -77,7 +77,7 @@ sbatch scripts/imputation/04_train_transformer.sbatch   # 12 transformers
 sbatch scripts/imputation/05_evaluate.sbatch            # evaluation of the trained models
 
 # 4. figures (the first command on a compute node) -> docs/report/fig_scripts/fig_result/
-python 05_imputation/explore_ewas.py "${EPICLOCK_DATA:-data}/05_imputation/ewas_blood/samples.tsv"
+python 04_imputation/explore_ewas.py "${EPICLOCK_DATA:-data}/05_imputation/ewas_blood/samples.tsv"
 python docs/report/fig_scripts/make_figures.py
 ```
 

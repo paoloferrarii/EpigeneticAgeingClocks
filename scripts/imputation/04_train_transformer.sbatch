@@ -16,5 +16,5 @@
 set -euo pipefail
 source scripts/imputation/common.sh
 panel_of "$SLURM_ARRAY_TASK_ID"
-python -u 05_imputation/train.py --model transformer --run "$(transformer_name "$RANKING" "$K")" \
+python -u 04_imputation/train.py --model transformer --run "$(transformer_name "$RANKING" "$K")" \
   --ranking "$RANKINGS_DIR/$RANKING.tsv" --k "${K}000" --runs-dir "$RUNS_DIR"

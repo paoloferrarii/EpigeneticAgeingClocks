@@ -20,7 +20,7 @@ Every experiment is a function that returns its table. Written in results/eval/:
     ages_<cohort>.csv        the ages behind accuracy.csv and fills.csv, one row per sample
 
 Usage (compute node):
-    python 04_eval/initial_experiments.py
+    python 03_initial_experiments/initial_experiments.py
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ import pandas as pd
 DATA = Path(os.environ.get(
     "EPICLOCK_DATA", "/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data"))
 STANDARDIZED = DATA / "02_standardized"                   # written by 01_data_download
-CLOCK_FEATURES = DATA / "clocks" / "clock_features.csv"   # written by 03_clocks
+CLOCK_FEATURES = DATA / "clocks" / "clock_features.csv"   # written by 02_clocks
 OUT_DIR = Path(__file__).resolve().parents[1] / "results" / "eval"
 
 CLOCKS = ["hannum", "horvath2013"]
