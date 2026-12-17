@@ -7,6 +7,7 @@ all and writes `fig_result/`; a function can also be imported on its own.
 |---|---|
 | `quality_control.py` | `fig_qc_before_after` |
 | `architecture.py` | `fig_architecture` |
+| `reconstruction.py` | `fig_error_vs_k` |
 | `clocks.py` | `fig_clock_methods_100k`, `fig_clock_methods` |
 | `style.py` | colours, labels and saving, shared by all of them |
 | `data.py` | where the result files are read, and their names |

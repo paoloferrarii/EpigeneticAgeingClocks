@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write every figure of the report in fig_result/, from the result files of the pipeline.
 
-Each figure comes from a function of this folder (quality_control, clocks, architecture), which can also be imported on its own, for instance from a notebook:
+Each figure comes from a function of this folder (quality_control, architecture,
+reconstruction, clocks), which can also be imported on its own, for instance from a notebook:
 
     from clocks import fig_clock_methods_100k
     fig_clock_methods_100k(Path("fig_result"))
@@ -24,6 +25,7 @@ from architecture import fig_architecture  # noqa: E402
 from clocks import fig_clock_methods, fig_clock_methods_100k  # noqa: E402
 from data import EXPLORE_DIR, RESULTS_DIR  # noqa: E402
 from quality_control import fig_qc_before_after  # noqa: E402
+from reconstruction import fig_error_vs_k  # noqa: E402
 from style import PANELS  # noqa: E402
 
 OUT_DIR = Path(__file__).resolve().parent / "fig_result"
@@ -48,6 +50,7 @@ def main():
     written = [
         fig_qc_before_after(args.out_dir, args.explore_dir),
         fig_architecture(args.out_dir),
+        fig_error_vs_k(args.out_dir, args.results_dir),
         fig_clock_methods_100k(args.out_dir, args.results_dir, args.panel, args.clock),
         fig_clock_methods(args.out_dir, args.results_dir, args.panel, args.clock),
     ]

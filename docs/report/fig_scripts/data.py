@@ -1,5 +1,6 @@
 """Where the figures read their numbers, and what they expect to find.
 
+    results/imputation/<name>.csv              one row of metrics
     results/imputation/<name>_clock_ages.csv   clock ages per sample, true (_complete) and reconstructed
                                                (evaluate.py, ridge_meta_regressions.py)
     results/imputation/explore/samples/sample_qc.tsv   one row per sample (explore_ewas.py)
@@ -28,6 +29,12 @@ def result_name(method: str, panel: str, k: int) -> str:
     if method == "mlp":
         return f"mlp_{panel}_{k}k"                    # train.py --run
     return f"{panel}_d16" if k == 50 else f"{panel}_k{k}_d16"   # transformer runs of the report
+
+
+def read_metrics(name: str, results_dir: Path = RESULTS_DIR) -> pd.Series | None:
+    """The row of metrics of a run, or None if it has not been evaluated yet."""
+    path = results_dir / f"{name}.csv"
+    return pd.read_csv(path).iloc[0] if path.exists() else None
 
 
 def read_clock_ages(name: str, results_dir: Path = RESULTS_DIR) -> pd.DataFrame | None:
