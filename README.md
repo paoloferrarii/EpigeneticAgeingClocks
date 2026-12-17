@@ -1,108 +1,115 @@
-# Comparing Epigenetic Ageing Clocks (CS-433 ML4Science)
+# From a sparse CpG panel to a dense methylome
 
-Fellay Lab · Barry Ryan · three-track layout so teammates can work independently.
+Project 2 of CS-433 Machine Learning (ML4Science), EPFL, with the Fellay Lab (host: Barry Ryan).
 
-## Tracks
+Epigenetic clocks predict age from DNA methylation, but they need CpGs that small panels do not
+measure. We reconstruct the 485,505 CpGs of the 450K array from a panel of 25,000, 50,000 or
+100,000 of them plus the metadata of the sample, and check what the reconstruction does to the
+age given by three clocks (Horvath, Hannum, PhenoAge).
 
-| Track | Folder | Owner focus |
-|-------|--------|-------------|
-| A: Data | `01_data_download/` | GEO cohorts, selection, download, batch QC |
-| B: Clocks | `02_pyaging/` | pyaging clocks |
-| C: Analysis | (later) | metrics, clinical associations, figures |
+Four methods (Meta, Ridge, an MLP and a light transformer) are compared on panels chosen by four
+rankings. The report is [docs/report/report.pdf](docs/report/report.pdf);
+[results_overview.ipynb](results_overview.ipynb) goes through its tables, figures and numbers.
 
-## SCITAS
+## Code organization
 
-Project: `/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/`
+The code runs as a pipeline: Slurm jobs in `scripts/` call the Python scripts of the numbered
+folders, which write to `data/` and `results/`; the notebook and the figure scripts only read those
+outputs. Each folder with a README describes its files.
 
-**Never run downloads, ComBat, or clocks on the login node.** Use Slurm.
+| Folder or file | Content |
+|---|---|
+| [`01_data_download/`](01_data_download/README.md) | GEO cohorts: download, standardized CpG matrices and metadata |
+| `02_clocks/` | download of the pyaging clocks |
+| [`03_initial_experiments/`](03_initial_experiments/README.md) | initial experiments: the clocks on GEO cohorts, with and without missing CpGs |
+| [`04_imputation/`](04_imputation/README.md) | main part: EWAS blood data, rankings (`feature_selection/`), the four methods (`ridge_meta_regressions.py`, `mlp.py`, `transformer.py`, trained by `train.py`) and their evaluation (`evaluate.py`); settings in `config.py` |
+| `scripts/data/`, `scripts/imputation/` | Slurm jobs, numbered in the order in which they run |
+| [`results_overview.ipynb`](results_overview.ipynb) | the report section by section: its tables, figures and the numbers of its text, from the outputs of the pipeline |
+| [`docs/report/`](docs/report/README.md) | report (`report.tex` / `.pdf`) and the scripts of its figures (`fig_scripts/`) |
+| [`docs/scitas/`](docs/scitas/izar.md) | notes on the EPFL clusters (Izar, Jed, Kuma) |
 
-| Cluster | Who | Guide | Data job script |
-|---------|-----|-------|-----------------|
-| **Jed** (CPU) | students → `academic`; labs → `standard` | [docs/scitas/jed.md](docs/scitas/jed.md) | `scripts/jed_select_download.sbatch` |
-| **Izar** (GPU, teaching) | students / courses | [docs/scitas/izar.md](docs/scitas/izar.md) | `scripts/izar_select_download.sbatch` |
-| **Kuma** (GPU, research) | lab accounts | [docs/scitas/kuma.md](docs/scitas/kuma.md) | `scripts/kuma_select_download.sbatch` |
+Not in git, written by the scripts:
 
-On **Izar** you already hit `invalid partition: academic` - that flag is Jed-only. Use the Izar script instead.
+| Folder | Content |
+|---|---|
+| `data/` | downloaded and prepared data, clocks, rankings, trained models; the files of `04_imputation/` are in `data/05_imputation/`, its former name, because the trained models store those paths |
+| `results/eval/` | tables of the initial experiments |
+| `results/imputation/` | metrics and clock ages of every method, and the quality control of the samples |
+| `logs/` | output of the Slurm jobs |
+
+**Data and trained models are not in the repository.** They are in our project folder on SCITAS
+(`/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data`). The trained models in
+particular are not pushed: they are on SCITAS, which is under maintenance, so we cannot access
+them at the moment.
+
+## Installation
+
+Python 3.11. The versions in `requirements.txt` are those of our runs.
 
 ```bash
-cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
-mkdir -p logs
-sbatch scripts/izar_select_download.sbatch
-squeue -u "$USER"
-```
-
-## After you are on a compute node / in a job
-
-```bash
-python 01_data_download/select_datasets.py --force-refresh
-python 01_data_download/geo_data_download.py --selected-only --require-age
-```
-
-## Jupyter via VS Code Remote (worked on Izar)
-
-Jupyter runs on the **compute node**. VS Code Remote stays on the **login** node only to forward the port. Do not run kernels on `izar1`.
-
-`build` ≈ **1 job/user**. If a download `sbatch` is running, wait / `scancel` / use `debug` before `Sinteract -q build`.
-
-### Terminal A: compute (prompt like `USER@i31`, not `izar1`)
-
-```bash
-Sinteract -p gpu -q build -c 4 -m 16G -t 02:00:00
-cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
+conda create -n MLproject1 python=3.11
 conda activate MLproject1
-jupyter lab --no-browser --ip=127.0.0.1 --port=8888
+pip install -r requirements.txt
 ```
 
-Copy the `token=...` from the log. Leave this running.
+The jobs activate the environment `MLproject1`; for another name set `CONDA_ENV`. Trainings,
+rankings and the evaluation of the models use a CUDA GPU (we used torch 2.5.1 for CUDA 12.1).
 
-### Terminal B: login (`izar1`)
-
-Replace `i31` with your `hostname` from Terminal A. Bind **IPv4** only (plain `-L 1889:...` can fail with `bind [::1]: Cannot assign requested address`):
+The default data folder is the one of our project on SCITAS. Anywhere else, set it before running
+anything:
 
 ```bash
-ssh -N -L 127.0.0.1:1889:127.0.0.1:8888 i31
+export EPICLOCK_DATA=/path/to/data
 ```
 
-Leave this running (no prompt = OK).
+## Reproduce the results
 
-### VS Code Ports → browser
-
-1. **View → Ports** → **Forward a Port** → `1889`
-2. Open in Browser: 
- `http://127.0.0.1:1889/lab?token=<paste-token>`
-3. Open `01_data_download/normalise_data_candidates.ipynb`
-
-Optional check on `izar1`: `curl -I --max-time 3 http://127.0.0.1:1889/lab`
-
-Avoid forwarding **8888/8899** on the laptop (Cursor often owns them). `1889` is fine.
-
-Jed/Kuma interactive flags: [jed.md](docs/scitas/jed.md) · [kuma.md](docs/scitas/kuma.md).
-
-Config: `shared/paths.py` · Cache: `data/selection/selection_cache.json` 
-Overview: n>100, clinical outcome, 450K/EPIC, prefer age (`--require-age`). Beta checked at download.
-
-## Standardized metadata
-
-`01_data_download/standardize_meta.py` writes, for each GSE, next to `methylation.pkl` in `data/02_standardized/<GSE>/`:
-
-- `std_meta.csv`: one row per sample, same columns for every dataset: `ID, age, sex, disease, smoking, ethnicity, tissue, sbp, dbp` (age in years, blood pressure in mmHg, empty = missing). Join it to the CpG matrix on `ID` (the GSM accession, i.e. the CpG column names).
-- `meta_raw.csv`: all raw GEO columns (treatments, batch, ...), for anything not standardized.
-
-The decisions behind it (which raw column holds each attribute, how its values are mapped, with a `note` when not obvious) are in `01_data_download/std_meta_choices.json`.
-
-Regenerate (compute node, shared folder, after `git pull --ff-only`):
+Run everything from the root of the repository. On a cluster, use jobs or a compute node, never
+the login node. The jobs ask for the partitions and accounts that we had: the `data/` ones and
+the regressions for Izar, the other `imputation/` ones for Kuma. Elsewhere, change the `#SBATCH`
+lines, or run the `python` commands inside them.
 
 ```bash
-python 01_data_download/standardize_meta.py # all GSE
-python 01_data_download/standardize_meta.py GSE42861 # one GSE
+mkdir -p logs
+
+# 1. data
+sbatch scripts/data/01_geo.sbatch                       # GEO cohorts (initial experiments only)
+sbatch scripts/data/02_clocks.sbatch                    # clocks
+sbatch scripts/data/03_ewas.sbatch                      # EWAS blood data (39 GB to download) and split
+
+# 2. initial experiments (compute node) -> results/eval/
+python 03_initial_experiments/initial_experiments.py
+
+# 3. reconstruction -> results/imputation/
+sbatch scripts/imputation/01_rankings.sbatch            # the four rankings
+sbatch scripts/imputation/02_regressions.sbatch         # Meta and Ridge, 12 panels
+sbatch scripts/imputation/03_train_mlp.sbatch           # 12 MLPs
+sbatch scripts/imputation/04_train_transformer.sbatch   # 12 transformers
+sbatch scripts/imputation/05_evaluate.sbatch            # evaluation of the trained models
+
+# 4. figures (the first command on a compute node) -> docs/report/fig_scripts/fig_result/
+python 04_imputation/explore_ewas.py "${EPICLOCK_DATA:-data}/05_imputation/ewas_blood/samples.tsv"
+python docs/report/fig_scripts/make_figures.py
+
+# 5. the report's tables, figures and numbers, step by step
+jupyter notebook results_overview.ipynb
 ```
 
-To change a decision:
+`sbatch` returns immediately: wait for a job to finish before submitting one that needs its
+output. Step 2 needs the first two data jobs, step 3 the last two. In step 3 the rankings come
+first, then 02, 03 and 04 can run together, then 05. A download or a training that was stopped
+continues when its job is submitted again. The evaluation is on the test split; for the validation
+split, add `--split val --out-dir results/imputation_val` to `ridge_meta_regressions.py` and
+`evaluate.py`.
 
-1. In your own clone, on an up-to-date `main`, create a branch.
-2. Edit the dataset's entry in `std_meta_choices.json` and update its `note`, or redo it interactively: `python 01_data_download/standardize_meta.py <GSE> --ask --out-dir ~/test`.
-3. Check it: `python 01_data_download/standardize_meta.py <GSE> --out-dir ~/test` must end without `ERRORS`.
-4. Commit and bring the change into `main`.
-5. In the shared folder: `git pull --ff-only`, rerun the script for that GSE and tell the team (analyses that used the old `std_meta.csv` must be rerun).
+### The notebook without access to SCITAS
 
-Never edit `std_meta_choices.json` or the CSV files by hand in the shared folder. For a new dataset, run `python 01_data_download/standardize_meta.py <GSE> --out-dir ~/test`: it is not in the JSON yet, so the script asks the questions and saves the answers there; then add it to `GSE_LIST`.
+SCITAS is under maintenance, so the notebook currently reads the old test results of the report's
+tables from `results/results_old_test/` (shared by the team as `results_old_test.zip`, extracted in
+`results/`). With them it rebuilds Tables II and IV, the figures and the numbers of the text; the
+cells that need the other files on SCITAS print "missing", and a note above each of them says so.
+
+
+## AI usage
+
+See [AI_USAGE.md](AI_USAGE.md).

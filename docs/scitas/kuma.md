@@ -15,11 +15,11 @@ Use QoS `build` (0 GPU, short CPU work):
 ```bash
 cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 mkdir -p logs
-sbatch scripts/kuma_select_download.sbatch
+sbatch --partition=l40s --cpus-per-task=12 scripts/data/01_geo.sbatch
 squeue -u "$USER"
 ```
 
-Script uses: `--partition=l40s --qos=build`
+12 CPUs because Kuma allows at most 5.9 GB of RAM per CPU.
 
 ## GPU job (clocks / torch)
 

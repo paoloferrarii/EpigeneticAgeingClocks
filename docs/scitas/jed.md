@@ -12,16 +12,14 @@ Best cluster for this project's data download (CPU-only).
 ```bash
 cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
 mkdir -p logs
-sbatch scripts/jed_select_download.sbatch
+sbatch --partition=academic --qos=serial scripts/data/01_geo.sbatch
 squeue -u "$USER"
 ```
-
-Script uses: `--partition=academic --qos=serial`
 
 ## Lab accounts (if you have them)
 
 ```bash
-sbatch --partition=standard --qos=serial scripts/jed_select_download.sbatch
+sbatch --partition=standard --qos=serial --account=<lab> scripts/data/01_geo.sbatch
 ```
 
 ## Interactive compute shell
