@@ -1,6 +1,7 @@
 """fig_architecture: how the transformer reads a panel and writes the whole universe.
 
-A schematic, drawn from the settings of config.TRANSFORMER_CONFIG: it reads no result file.
+A schematic: it reads no result file. Its numbers (blocks, heads, group size, parameters) are written
+here by hand: if config.TRANSFORMER_CONFIG changes, change them too.
 """
 from __future__ import annotations
 

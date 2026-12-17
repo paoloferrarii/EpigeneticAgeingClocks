@@ -32,6 +32,10 @@ sex, smoking, disease, tissue), then check what the reconstruction does to the c
 |---|---|
 | `feature_selection/run_rankings.py` | the four rankings ([methods](feature_selection_methods.md)) -> `data/05_imputation/rankings/<ranking>.tsv` |
 | `config.py` | paths, split settings, model/training defaults |
+| `download_ewas.py` | EWAS Data Hub bundles -> `data/ewas_datahub/` |
+| `build_ewas.py` | the blood samples of the bundles -> `data/05_imputation/ewas_blood/` (`beta.npy`, `samples.tsv`) |
+| `make_split.py` | metadata cleaning, sample filters and split -> `split.tsv`, `split_info.json` |
+| `explore_ewas.py` | quality control plots and table, before or after the filters |
 | `download_annotation.py` | 450K/EPIC/27K manifests + probe mask (Zhou InfiniumAnnotation) -> `data/annotation/cpg_annotation.tsv.gz` |
 | `dataset.py` | data in RAM (`MethylationData`), PyTorch dataset for the `DataLoader` (`MethylationDataset`), panel, z-scores |
 | `imputer.py` | interface of the models: `loss`, `errors`, `predict`, `save`, `load` |
@@ -42,24 +46,24 @@ sex, smoking, disease, tissue), then check what the reconstruction does to the c
 
 Both write `<out-dir>/<name>.csv` (one row) and `<name>_clock_ages.csv` (one row per sample).
 
-## Run on Izar (from the project folder)
+## Run (from the project folder)
 
 ```bash
-cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry
-sbatch scripts/izar_imputation_prep.sh                                   # 1. annotations
-bash scripts/submit_feature_selection.sh                                 # 2. rankings (GPU)
-# 3. training of each model on a panel
-sbatch scripts/izar_imputation_train.sh --model transformer --run svd_qr_d16 \
-    --ranking <ranking.tsv> --k 50000
-sbatch scripts/izar_imputation_train.sh --model mlp --run mlp_svd_qr_50k \
-    --ranking <ranking.tsv> --k 50000
-# 4. evaluation on test
-sbatch scripts/izar_imputation_eval.sh --runs svd_qr_d16 mlp_svd_qr_50k --out-dir <dir>
-python 05_imputation/ridge_meta_regressions.py --ranking <ranking.tsv> --k 50000 \
-    --out-dir <dir>                                                      # CPU node
+mkdir -p logs
+sbatch scripts/data/02_clocks.sbatch                    # clocks, for the evaluation
+sbatch scripts/data/03_ewas.sbatch                      # annotation, EWAS data, split
+sbatch scripts/imputation/01_rankings.sbatch            # the four rankings
+sbatch scripts/imputation/02_regressions.sbatch         # meta and ridge, on Izar
+sbatch scripts/imputation/03_train_mlp.sbatch           # 12 MLPs
+sbatch scripts/imputation/04_train_transformer.sbatch   # 12 transformers
+sbatch scripts/imputation/05_evaluate.sbatch            # test evaluation of the trained models
 ```
 
-Training resumes from `last.pt` if the same `--run` is submitted again (24 h job limit).
+Each step needs the output of the previous ones, except that 02, 03 and 04 of `imputation/` can
+run together. Steps 02 and 05 write to `results/imputation/`. To submit one panel at a time:
+`train_one.sbatch` and `regression_one.sbatch`.
+
+Training resumes from `last.pt` if the same `--run` is submitted again.
 
 ## Notes
 

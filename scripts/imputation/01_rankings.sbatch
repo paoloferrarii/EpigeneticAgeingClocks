@@ -7,7 +7,7 @@
 #SBATCH --qos=academic
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=128G
+#SBATCH --mem=46G
 #SBATCH --time=06:00:00
 #SBATCH --output=logs/%x-%j.out
 

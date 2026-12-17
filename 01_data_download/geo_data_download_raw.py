@@ -24,17 +24,12 @@ import traceback
 from operator import itemgetter
 from pathlib import Path
 
+from config import GSE_LIST, RAW_DIR, SERIES_MATRIX_NAME
+
 # --------------------------------------------------------------------------
 # CONSTANTS
 # --------------------------------------------------------------------------
-DATA_DIR = Path("/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data")
-RAW_DIR = DATA_DIR / "01_raw"                    # same folder read by standardize_cpg.py
 GEO_URL = "https://ftp.ncbi.nlm.nih.gov/geo/series"
-
-GSE_LIST = [
-    "GSE41037", "GSE40279", "GSE42861", "GSE27097",
-    "GSE84727", "GSE111629", "GSE157131", "GSE197674",
-]
 
 # multi-platform series: which Series Matrix to use
 PLATFORM = {"GSE157131": "GPL21145"}
@@ -203,7 +198,7 @@ def build_series_matrix(header: Path, supplementary: Path, out: Path) -> None:
 def process(gse: str) -> None:
     folder = RAW_DIR / gse
     folder.mkdir(parents=True, exist_ok=True)
-    matrix = folder / f"{gse}_series_matrix.txt.gz"
+    matrix = folder / SERIES_MATRIX_NAME.format(gse=gse)
     if matrix.exists() and matrix.stat().st_size >= MIN_MATRIX_BYTES:
         print("  matrix already done")
         return

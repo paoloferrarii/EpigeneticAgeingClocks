@@ -1,11 +1,11 @@
 """Where the figures read their numbers, and what they expect to find.
 
-    results/<name>.csv              one row of metrics (evaluate.py, ridge_meta_regressions.py)
-    results/<name>_clock_ages.csv   clock ages per sample, true (_complete) and reconstructed
-    explore/sample_qc.tsv           one row per sample (explore_ewas.py)
+    results/imputation/<name>_clock_ages.csv   clock ages per sample, true (_complete) and reconstructed
+                                               (evaluate.py, ridge_meta_regressions.py)
+    results/imputation/explore/samples/sample_qc.tsv   one row per sample (explore_ewas.py)
 
 `<name>` is the name of the run for a trained model (train.py --run) and
-<method>_<ranking>_<k> for the regressions. RESULT_NAME says which name holds each
+<method>_<ranking>_<k> for the regressions. result_name() gives the name of each
 (method, panel, K) of the report: change it there if the runs are named differently.
 """
 from __future__ import annotations
@@ -15,8 +15,8 @@ from pathlib import Path
 import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-RESULTS_DIR = REPO_ROOT / "results"              # evaluate.py / ridge_meta_regressions.py --out-dir
-EXPLORE_DIR = REPO_ROOT / "results" / "explore"  # explore_ewas.py, folder of the sample table
+RESULTS_DIR = REPO_ROOT / "results" / "imputation"   # evaluate.py / ridge_meta_regressions.py --out-dir
+EXPLORE_DIR = RESULTS_DIR / "explore" / "samples"    # explore_ewas.py on samples.tsv (before the filters)
 
 KS = [25, 50, 100]                               # panel sizes of the report, in thousands
 
@@ -28,12 +28,6 @@ def result_name(method: str, panel: str, k: int) -> str:
     if method == "mlp":
         return f"mlp_{panel}_{k}k"                    # train.py --run
     return f"{panel}_d16" if k == 50 else f"{panel}_k{k}_d16"   # transformer runs of the report
-
-
-def read_metrics(name: str, results_dir: Path = RESULTS_DIR) -> pd.Series | None:
-    """The row of metrics of a run, or None if it has not been evaluated yet."""
-    path = results_dir / f"{name}.csv"
-    return pd.read_csv(path).iloc[0] if path.exists() else None
 
 
 def read_clock_ages(name: str, results_dir: Path = RESULTS_DIR) -> pd.DataFrame | None:

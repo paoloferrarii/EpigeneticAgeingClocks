@@ -1,13 +1,10 @@
-pandas
-numpy
-scikit-learn
+# Python 3.11. Versions of our runs; the other packages come as dependencies of pyaging.
+numpy==2.4.6
+pandas==2.3.3
+scipy==1.17.1
+torch==2.5.1
+pyaging==0.6.5
+
+# figures and notebooks
 matplotlib
-seaborn
-scipy
-anndata
-torch
-pyaging>=0.6.2
-inmoose
-statsmodels
-requests
-urllib3
+jupyter

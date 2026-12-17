@@ -1,7 +1,6 @@
 """Look shared by every figure of the report: colours, labels and saving.
 
-Colours are a subset of Okabe-Ito, readable with the common colour vision deficiencies. Every
-series also carries its own marker, so two series are never told apart by colour alone.
+Each method has one colour, the same in every figure.
 """
 from __future__ import annotations
 
@@ -20,10 +19,6 @@ CLOCK_LABEL = {"horvath2013": "Horvath", "hannum": "Hannum", "dnamphenoage": "Ph
 PANELS = ["mi_mrmr_diff_lam2.0", "variance_na20", "svd_qr", "cluster_hybrid_complete"]
 PANEL_LABEL = {"mi_mrmr_diff_lam2.0": "mi-mRMR", "variance_na20": "variance",
                "svd_qr": "SVD/QR", "cluster_hybrid_complete": "cluster-hybrid"}
-PANEL_COLOUR = {"mi_mrmr_diff_lam2.0": "#0072B2", "variance_na20": "#E69F00",
-                "svd_qr": "#009E73", "cluster_hybrid_complete": "#D55E00"}
-PANEL_MARKER = {"mi_mrmr_diff_lam2.0": "o", "variance_na20": "s",
-                "svd_qr": "^", "cluster_hybrid_complete": "D"}
 
 METHODS = ["meta", "ridge", "mlp", "transformer"]
 METHOD_LABEL = {"meta": "Meta", "ridge": "Ridge", "mlp": "MLP (width 16)",

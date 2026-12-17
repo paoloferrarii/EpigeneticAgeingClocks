@@ -68,10 +68,7 @@ CpGs~\cite{Horvath2013,Hannum2013,Levine2018}; their deviation from
 chronological age, \emph{age acceleration}, is a biomarker of ageing. Terms
 are defined in Appendix~\ref{app:terms}.
 
-We first evaluated packaged clocks on public cohorts with
-pyaging~\cite{deLimaCamillo2024}. On a complete 450K cohort they behave as
-published; on the newer EPIC array some of their CpGs are not measured, and
-the package fills them silently (Appendix~\ref{app:policy}). Dense arrays
+Dense arrays
 are costly, and clocks depend on sites a given array may not
 measure~\cite{Zhou2017}. A cheaper path is to measure a sparse panel and
 reconstruct the rest. We ask: \emph{what are the limits of reconstruction
@@ -364,6 +361,11 @@ path to every target, as the MLP does. A learning curve would show whether the g
 to ridge closes with more data, and a clock-specific reconstructor is
 another follow-up.
 
+\textbf{Initial experiments.} Before the reconstruction we ran the
+pyaging~\cite{deLimaCamillo2024} clocks on public cohorts: the value given to a
+few unmeasured CpGs can move the age by more than ten years
+(Appendix~\ref{app:initial}).
+
 % ===========================================================================
 \clearpage
 \section*{Ethical risks}
@@ -379,16 +381,16 @@ patients if scores enter care pathways, clinicians who may trust a printed
 age, and insurers or employers who may treat age acceleration as a risk signal.
 
 Severity is high if scores drive decisions about coverage or job fitness.
-Likelihood is medium for silent research reuse (packages often impute
-quietly) and lower for production decision systems today, but the failure
-mode is easy to trigger: the same beta matrix yields $n{=}0$ under
-\texttt{fail} and plausible ages under knn/median on EPIC GSE157131, while
-zero-fill raises Hannum MAE from $\sim\!4$\,y to $14.9$\,y. Our own results
+Likelihood is medium for silent research reuse (packages can fill the
+missing CpGs and still return an age) and lower for production decision systems today, but the failure
+mode is easy to trigger: on the EPIC cohort GSE157131 only $6$ of the $71$
+Hannum CpGs are missing, and filling them with zeros instead of reference
+medians raises the MAE from $\sim\!4$\,y to $14.9$\,y (Appendix~\ref{app:initial}). Our own results
 add a second route: reconstruction from a small panel can shift clock ages
 by more than ten years while beta RMSE looks acceptable.
 
-We evaluate the risk with coverage trust labels, policy contrasts
-(\texttt{fail} vs.\ continue), and clock ages after reconstruction. Mitigations: prefer \texttt{fail} or a named, logged policy;
+We evaluate the risk with the coverage of each clock, the comparison of three
+fills, and clock ages after reconstruction. Mitigations: refuse to score when clock CpGs are missing, or name the fill next to the age;
 report clock ages after reconstruction next to reconstruction error; make no mortality
 claims; avoid releasing
 identifiable individual predictions without context.
@@ -460,18 +462,43 @@ did not correct them.
 
 
 
-\section{Missing-CpG policy of the clocks}
-\label{app:policy}
-Reconstruction is only half the story: the clock step must also say what it
-did when sites are absent. On GSE40279 with complete coverage, Horvath reaches
-MAE $4.77$\,y ($r{=}0.92$) and Hannum $5.51$\,y ($r{=}0.95$) against
-chronological age. When clock CpGs are missing, pyaging applies a policy:
-\texttt{fail} refuses to score, \texttt{knn} imputes them from the most
-similar samples, \texttt{median} uses a packaged reference value per CpG. On
-the EPIC cohort GSE157131 both clocks carry a coverage warning: under
-\texttt{fail} scoring returns $n{=}0$, while \texttt{knn} and \texttt{median}
-still return plausible ages --- a silent fill hides a coverage failure. Zero-filling is not a harmless default: it pushes Hannum MAE to
-$14.9$\,y against ${\approx}4.05$\,y for the packaged median.
+\section{Initial experiments}
+\label{app:initial}
+Before the reconstruction we ran two pyaging clocks on public blood cohorts.
+Two 450K cohorts (GSE40279, GSE42861) contain all their CpGs; the EPIC cohort
+GSE157131 lacks $6$ of $71$ for Hannum and $19$ of $353$ for Horvath.
+
+\textbf{Complete cohort.} On GSE40279 ($n{=}656$) both follow
+chronological age: Horvath with MAE $4.77$\,y ($r{=}0.92$), Hannum with
+$5.51$\,y ($r{=}0.95$). Horvath is close to its published median error
+($3.9$ against $3.7$\,y); Hannum is not (RMSE $6.8$ against $3.9$\,y) and
+reads $4.7$\,y too high on average. The cohort is the one Hannum was trained
+on, so this only checks the pipeline.
+
+\textbf{Missing CpGs.} A CpG that the array does not measure is missing for
+every sample, so its value must come from outside the cohort.
+Table~\ref{tab:fills} compares three choices on GSE157131. Either median
+keeps the error near $4$--$5$\,y; zeros bring Hannum to $14.9$\,y.
+The correlation with age does not change ($0.91$ and $0.89$), because a fill
+shifts all the ages together: correlation alone hides the problem.
+
+\begin{table}[t]
+\centering
+\caption{Clock MAE (years) against chronological age on GSE157131
+ ($n{=}946$) by value given to the missing CpGs; $95\,\%$ bootstrap interval.}
+\label{tab:fills}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Fill & Hannum & Horvath \\
+\midrule
+pyaging median  & $4.05$ [$3.87$, $4.25$]    & $4.48$ [$4.28$, $4.72$] \\
+GSE40279 median & $3.73$ [$3.54$, $3.91$]    & $4.91$ [$4.71$, $5.17$] \\
+zero            & $14.92$ [$14.63$, $15.17$] & $5.63$ [$5.39$, $5.89$] \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \section{AI usage disclosure}
 We designed and ran the analyses ourselves. Claude and Cursor (Composer)
@@ -485,8 +512,8 @@ Code: \url{https://github.com/paoloferrarii/EpigeneticAgeingClocks},
 commit \texttt{346c9c7}. Training
 \texttt{05\_imputation/train.py}, Meta and Ridge
 \texttt{05\_imputation/baselines.py}, MLP \texttt{05\_imputation/mlp.py},
-evaluation (shared by all) \texttt{05\_imputation/evaluate.py}, clock policy
-\texttt{04\_eval/run\_eval.py}.
+evaluation (shared by all) \texttt{05\_imputation/evaluate.py}, initial experiments
+\texttt{04\_eval/initial\_experiments.py}.
 
 \section{Clock ages by panel size}
 \label{app:clockk}

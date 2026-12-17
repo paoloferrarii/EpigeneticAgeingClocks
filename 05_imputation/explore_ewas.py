@@ -11,7 +11,7 @@ Two passes over beta.npy, by blocks of samples:
           as in training) and Pearson correlation with the mean profile; the columns of the
           most variable CpGs are kept for a PCA of the samples
 
-Outputs in <data-dir>/explore/<table name>/ (e.g. explore/samples/, explore/split/):
+Outputs in <out-dir>/<table name>/ (default results/imputation/explore/samples/ and .../split/):
   anomaly.png           histograms of the z-MSE and of the correlation with the mean profile:
                         where the correlation threshold of make_split.py comes from
   anomaly_by_gse.png    z-MSE per GSE (boxplot), GSEs sorted by median: which studies are broken
@@ -39,7 +39,7 @@ import pandas as pd  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_ewas import load_ewas  # noqa: E402
-from config import EWAS_BLOOD  # noqa: E402
+from config import EWAS_BLOOD, RESULTS_DIR  # noqa: E402
 from dataset import SD_FLOOR  # noqa: E402
 
 BLOCK = 512          # sample rows per block
@@ -52,6 +52,7 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("samples", type=Path, help="table of the samples to explore: samples.tsv or split.tsv")
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD, help="folder of beta.npy")
+    p.add_argument("--out-dir", type=Path, default=RESULTS_DIR / "explore")
     p.add_argument("--n-pca-cpgs", type=int, default=10_000, help="most variable CpGs used by the PCA")
     return p.parse_args()
 
@@ -135,7 +136,7 @@ def scatter_by(ax, x, y, labels, groups, title):
 
 def main():
     args = parse_args()
-    out_dir = args.data_dir / "explore" / args.samples.stem
+    out_dir = args.out_dir / args.samples.stem
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     ewas, _ = load_ewas(args.data_dir)

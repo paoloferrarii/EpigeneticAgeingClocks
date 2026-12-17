@@ -12,10 +12,11 @@ counts as 0 (for ridge the residual is 0). Given lambda, the weights of ridge ha
 lambda itself is the value of LAMBDAS with the lowest beta RMSE on the validation split, over all
 the targets. The eigendecomposition of the kernel is computed once for every lambda.
 
-Written in --out-dir: meta_<ranking>_<k>.csv, ridge_<ranking>_<k>.csv and their _clock_ages.csv.
+Written in --out-dir (default results/imputation/): meta_<ranking>_<k>.csv,
+ridge_<ranking>_<k>.csv and their _clock_ages.csv.
 
 Usage (CPU node, about 90 GB of RAM at k = 50000):
-    python 05_imputation/ridge_meta_regressions.py --ranking <dir>/svd_qr.tsv --k 50000 --out-dir <dir>
+    python 05_imputation/ridge_meta_regressions.py --ranking <dir>/svd_qr.tsv --k 50000
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import AGE_SCALE, EWAS_BLOOD  # noqa: E402
+from config import AGE_SCALE, EWAS_BLOOD, RESULTS_DIR  # noqa: E402
 from dataset import CAT_FIELDS, MethylationData, MethylationDataset, load_panel  # noqa: E402
 from evaluate import evaluate, reconstruction_error, write_results  # noqa: E402
 
@@ -127,7 +128,7 @@ def parse_args():
     p.add_argument("--ranking", type=Path, required=True,
                    help="ranking TSV (cpg_id, score, rank): its first --k CpGs are the panel")
     p.add_argument("--k", type=int, default=50_000, help="panel size")
-    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     p.add_argument("--split", default="test", choices=["val", "test"], help="split to evaluate")
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)
     return p.parse_args()

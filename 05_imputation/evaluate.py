@@ -12,13 +12,13 @@ Clocks (config.CLOCKS, computed with pyaging):
     mae_<clock>   mean absolute difference, in years, between the age on the true vector and the
                   age after replacing the target clock CpGs with the predictions
 
-Written in --out-dir:
+Written in --out-dir (default results/imputation/):
     <run>.csv             one row with the numbers above
     <run>_clock_ages.csv  one row per sample: age, clock ages on the true (_complete) and on the
                           reconstructed (_recon) vector, for the figures
 
 Usage (GPU node):
-    python 05_imputation/evaluate.py --runs svd_qr_d16 mlp_svd_qr_50k --out-dir <dir>
+    python 05_imputation/evaluate.py --runs svd_qr_d16 mlp_svd_qr_50k
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import torch
 from torch.utils.data import DataLoader
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import CLOCK_FEATURES, CLOCKS, DATA, EWAS_BLOOD, RUNS_DIR  # noqa: E402
+from config import CLOCK_FEATURES, CLOCKS, DATA, EWAS_BLOOD, RESULTS_DIR, RUNS_DIR  # noqa: E402
 from dataset import (MethylationData, MethylationDataset, from_z, load_panel,  # noqa: E402
                      parse_panel)
 from mlp import MLPImputer  # noqa: E402
@@ -142,7 +142,7 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--runs", nargs="+", required=True, help="run folders in --runs-dir (train.py)")
-    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     p.add_argument("--split", default="test", choices=["val", "test"])
     p.add_argument("--batch", type=int, default=8)
     p.add_argument("--data-dir", type=Path, default=EWAS_BLOOD)

@@ -1,29 +1,23 @@
 # AI usage
 
-We developed the core logic ourselves: experiment design, method choices,
-exploratory notebooks, and the scientific interpretation of results. We then
-used **Claude** (Anthropic) and **Cursor (Composer)** to move ideas into
-reusable scripts, clean them up, and integrate them across the repo. The analysis
-notebook `04_eval/comparing_clocks.ipynb` is our own work (with occasional
-assistant help on plotting or boilerplate).
+We used **Claude** (Anthropic, mainly through Claude Code) and **Cursor (Composer)**.
 
-We relied on these tools more heavily for:
+**Our work.** The research question, the experimental design, the choice of methods, rankings and
+metrics, the runs on the cluster, and the interpretation of the results.
 
-- **Data / GEO plumbing:** parts of `01_data_download/` (selection, download,
-  metadata standardization) and EWAS build helpers under `05_imputation/`
-  (`download_ewas.py`, `build_ewas.py`, splits).
-- **Imputation & feature selection:** drafting and refactoring longer modules
-  under `05_imputation/` and `05_imputation/feature_selection/` (regressions,
-  training/eval loops, ranking methods).
-- **Eval:** helpers in `04_eval/` and Slurm wrappers in `scripts/`.
-- **Report tooling:** figure scripts, LaTeX drafting / editing of `docs/report/report_merged.tex`, and short docs
-  (README / SCITAS notes).
-- **Repo glue:** environment notes and
-  reproducibility snippets.
+**Written or rewritten with AI assistance, under our direction:**
 
-We reviewed these parts, made the final decisions on methods and claims, and
-can explain and defend all of the code. Numerical tables and figures come from
-our evaluation outputs, not from model-invented numbers.
+- **Data** (`01_data_download/`, `03_clocks/`, EWAS scripts of `05_imputation/`): parts of the
+  download, conversion and metadata standardization code.
+- **Reconstruction** (`05_imputation/`): drafting of the longer modules (rankings, regressions,
+  models, training, evaluation), then a refactoring of the whole folder.
+- **Initial experiments** (`04_eval/`): the original notebook and analyses were ours. For the
+  submission Claude rewrote them as one module and a shorter notebook, reusing our experiments.
+- **Slurm jobs** (`scripts/`), **figure scripts** (`docs/report/fig_scripts/`) and **READMEs**.
+- **Report**: drafting and editing of the LaTeX text.
+- **Checks**: Claude compared old and new versions of refactored code on small synthetic data.
 
-A short disclosure also appears in the report appendix
-(`docs/report/report_merged.tex`).
+We reviewed the code and the text, decided on methods and claims, and take responsibility for all
+of it. The numbers in tables and figures come from the output of our evaluation scripts.
+
+A short disclosure is also in the appendix of the report (`docs/report/report_merged.tex`).

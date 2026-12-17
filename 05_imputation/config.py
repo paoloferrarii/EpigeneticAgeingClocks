@@ -17,6 +17,7 @@ WORK_DIR = DATA / "05_imputation"                  # EWAS data and runs of the i
 EWAS_BLOOD = WORK_DIR / "ewas_blood"               # written by build_ewas.py (beta.npy, samples.tsv)
 RANKINGS_DIR = WORK_DIR / "rankings"               # written by feature_selection/run_rankings.py
 RUNS_DIR = WORK_DIR / "models"                     # written by train.py, one folder per run
+RESULTS_DIR = Path(__file__).resolve().parents[1] / "results" / "imputation"   # evaluations, explore_ewas.py
 
 # --------------------------------------------------------------------------
 # SPLIT
