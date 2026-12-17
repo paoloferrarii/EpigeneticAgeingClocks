@@ -14,10 +14,10 @@ metrics, the runs on the cluster, and the interpretation of the results.
 - **Initial experiments** (`03_initial_experiments/`): the original notebook and analyses were ours. For the
   submission Claude rewrote them as one module and a shorter notebook, reusing our experiments.
 - **Slurm jobs** (`scripts/`), **figure scripts** (`docs/report/fig_scripts/`) and **READMEs**.
-- **Report**: drafting and editing of the LaTeX text.
+- **Report**: polishing of our text, LaTeX formatting and grammar corrections.
 - **Checks**: Claude compared old and new versions of refactored code on small synthetic data.
 
 We reviewed the code and the text, decided on methods and claims, and take responsibility for all
 of it. The numbers in tables and figures come from the output of our evaluation scripts.
 
-A short disclosure is also in the appendix of the report (`docs/report/report_merged.tex`).
+A short disclosure is also in the appendix of the report (`docs/report/report.tex`).

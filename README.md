@@ -8,18 +8,24 @@ measure. We reconstruct the 485,505 CpGs of the 450K array from a panel of 25,00
 age given by three clocks (Horvath, Hannum, PhenoAge).
 
 Four methods (Meta, Ridge, an MLP and a light transformer) are compared on panels chosen by four
-rankings. The report is [docs/report/report_merged.pdf](docs/report/report_merged.pdf).
+rankings. The report is [docs/report/report.pdf](docs/report/report.pdf);
+[results_overview.ipynb](results_overview.ipynb) goes through its tables, figures and numbers.
 
-## Layout
+## Code organization
 
-| Folder | Content |
+The code runs as a pipeline: Slurm jobs in `scripts/` call the Python scripts of the numbered
+folders, which write to `data/` and `results/`; the notebook and the figure scripts only read those
+outputs. Each folder with a README describes its files.
+
+| Folder or file | Content |
 |---|---|
 | [`01_data_download/`](01_data_download/README.md) | GEO cohorts: download, standardized CpG matrices and metadata |
 | `02_clocks/` | download of the pyaging clocks |
 | [`03_initial_experiments/`](03_initial_experiments/README.md) | initial experiments: the clocks on GEO cohorts, with and without missing CpGs |
-| [`04_imputation/`](04_imputation/README.md) | main part: EWAS blood data, rankings, the four methods and their evaluation |
+| [`04_imputation/`](04_imputation/README.md) | main part: EWAS blood data, rankings (`feature_selection/`), the four methods (`ridge_meta_regressions.py`, `mlp.py`, `transformer.py`, trained by `train.py`) and their evaluation (`evaluate.py`); settings in `config.py` |
 | `scripts/data/`, `scripts/imputation/` | Slurm jobs, numbered in the order in which they run |
-| [`docs/report/`](docs/report/README.md) | report and the scripts of its figures |
+| [`results_overview.ipynb`](results_overview.ipynb) | the report section by section: its tables, figures and the numbers of its text, from the outputs of the pipeline |
+| [`docs/report/`](docs/report/README.md) | report (`report.tex` / `.pdf`) and the scripts of its figures (`fig_scripts/`) |
 | [`docs/scitas/`](docs/scitas/izar.md) | notes on the EPFL clusters (Izar, Jed, Kuma) |
 
 Not in git, written by the scripts:
@@ -30,6 +36,11 @@ Not in git, written by the scripts:
 | `results/eval/` | tables of the initial experiments |
 | `results/imputation/` | metrics and clock ages of every method, and the quality control of the samples |
 | `logs/` | output of the Slurm jobs |
+
+**Data and trained models are not in the repository.** They are in our project folder on SCITAS
+(`/work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/data`). The trained models in
+particular are not pushed: they are on SCITAS, which is under maintenance, so we cannot access
+them at the moment.
 
 ## Installation
 
@@ -79,12 +90,25 @@ sbatch scripts/imputation/05_evaluate.sbatch            # evaluation of the trai
 # 4. figures (the first command on a compute node) -> docs/report/fig_scripts/fig_result/
 python 04_imputation/explore_ewas.py "${EPICLOCK_DATA:-data}/05_imputation/ewas_blood/samples.tsv"
 python docs/report/fig_scripts/make_figures.py
+
+# 5. the report's tables, figures and numbers, step by step
+jupyter notebook results_overview.ipynb
 ```
 
 `sbatch` returns immediately: wait for a job to finish before submitting one that needs its
 output. Step 2 needs the first two data jobs, step 3 the last two. In step 3 the rankings come
 first, then 02, 03 and 04 can run together, then 05. A download or a training that was stopped
-continues when its job is submitted again.
+continues when its job is submitted again. The evaluation is on the test split; for the validation
+split, add `--split val --out-dir results/imputation_val` to `ridge_meta_regressions.py` and
+`evaluate.py`.
+
+### The notebook without access to SCITAS
+
+SCITAS is under maintenance, so the notebook currently reads the old test results of the report's
+tables from `results/results_old_test/` (shared by the team as `results_old_test.zip`, extracted in
+`results/`). With them it rebuilds Tables II and IV, the figures and the numbers of the text; the
+cells that need the other files on SCITAS print "missing", and a note above each of them says so.
+
 
 ## AI usage
 

@@ -1,6 +1,6 @@
 # IEEE report (CS-433 ML4Science)
 
-Main deliverable: `report_merged.tex` (+ `literature.bib`).
+Main deliverable: `report.tex` (+ `literature.bib`), compiled as `report.pdf`.
 Keep `IEEEtran.cls` / `IEEEtran.bst` unchanged.
 
 ## Compile
@@ -8,10 +8,10 @@ Keep `IEEEtran.cls` / `IEEEtran.bst` unchanged.
 From this directory (TeX Live / MacTeX):
 
 ```bash
-pdflatex report_merged
-bibtex report_merged
-pdflatex report_merged
-pdflatex report_merged
+pdflatex report
+bibtex report
+pdflatex report
+pdflatex report
 ```
 
 On SCITAS (no system TeX), tectonic works after
@@ -21,7 +21,7 @@ On SCITAS (no system TeX), tectonic works after
 ssh kl009 'source ~/miniconda3/etc/profile.d/conda.sh && \
  conda activate texreport && \
  cd /work/scitas-share/FellayMultiOmic/CS433/ML4Science_Barry/docs/report && \
- tectonic report_merged.tex'
+ tectonic report.tex'
 ```
 
 ## Figures
