@@ -56,8 +56,8 @@ performed equally only with $100{,}000$ sites.
 
 Better reconstruction did not always mean better clock predictions. Only
 ridge regression produced age estimates closer to the true ages than the
-metadata-only model. For the transformer, clock error fell from $10$ to $23$
-years with $25{,}000$ sites to $1.6$ to $8$ years with $100{,}000$ sites,
+metadata-only model. For the transformer, across the three clocks, clock
+error fell from $10$ to $23$ years with $25{,}000$ sites to $1.6$ to $8$ years with $100{,}000$ sites,
 while beta-value reconstruction error improved by only $16\,\%$. This suggests
 that reconstruction error alone is a poor measure of a panel's usefulness for
 downstream applications.
@@ -349,7 +349,8 @@ closest on every panel and at every $K$, and is the only imputer better
 than Meta. Both light models are worse than Meta everywhere, for all three clocks,
 even where the MLP has lower RMSE than Meta on the clock CpGs. For the
 transformer, from $25$k to $100$k beta RMSE improves by $16\,\%$, while the
-clock error falls from $10$--$23$ to $1.6$--$8$ years: panel size matters far
+clock error across the three clocks falls from $10$--$23$ to $1.6$--$8$ years:
+panel size matters far
 more for the clock ages than for beta RMSE.
 
 Fig.~\ref{fig:clockscatter} shows Horvath at $100$k. Ridge keeps the shape
@@ -387,7 +388,8 @@ strategy itself. Splits are random by sample, not by
 study, on one seed. The training set is small,
 $10$k samples against the ${>}150$k of MethylGPT and CpGPT; a
 transformer may need more data than ridge or the MLP to pay off. About
-$7\,\%$ of sex labels are likely wrong.
+$7\,\%$ of sex labels are likely wrong. The last check runs could not be
+done because SCITAS was under maintenance.
 
 \textbf{Next steps.} The architecture should give every panel site a direct
 path to every target, as the MLP does. A learning curve would show whether
