@@ -17,7 +17,7 @@ values) are stored in std_meta_choices.json, next to this script:
     The answers are saved in the file.
 
 Every dataset is checked before writing: the chosen columns must exist, every raw value must
-have a mapping and every mapped value must be a standard value. Saved in OUT_DIR/<GSE>/
+have a mapping and every mapped value must be a standard value. Saved in STANDARDIZED_DIR/<GSE>/
 (the pickles are not touched):
     std_meta.csv   one row per sample: ID + the standard attributes
     meta_raw.csv   all raw columns (treatments, batch, ...), for anything not standardized
@@ -37,7 +37,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from standardize_cpg import OUT_DIR as STD_DIR, RAW_DIR, SERIES_MATRIX_NAME, load_metadata
+from config import GSE_LIST, RAW_DIR, SERIES_MATRIX_NAME, STANDARDIZED_DIR
+from standardize_cpg import load_metadata
 
 # --------------------------------------------------------------------------
 # CONSTANTS
@@ -45,11 +46,6 @@ from standardize_cpg import OUT_DIR as STD_DIR, RAW_DIR, SERIES_MATRIX_NAME, loa
 CHOICES_PATH = Path(__file__).with_name("std_meta_choices.json")   # decisions, kept in git
 STD_META_NAME = "std_meta.csv"
 RAW_META_NAME = "meta_raw.csv"
-
-GSE_LIST = [
-    "GSE41037", "GSE40279", "GSE42861", "GSE27097",
-    "GSE84727", "GSE111629", "GSE157131", "GSE197674",
-]
 
 N_EXAMPLES = 5   # example values printed for each column
 
@@ -240,7 +236,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Standardize the GSE metadata.")
     parser.add_argument("gse", nargs="*", default=GSE_LIST,
                         help="GSE to process (default: all in GSE_LIST)")
-    parser.add_argument("--out-dir", type=Path, default=STD_DIR,
+    parser.add_argument("--out-dir", type=Path, default=STANDARDIZED_DIR,
                         help="output folder for the tables (default: next to the pickles)")
     parser.add_argument("--ask", action="store_true",
                         help="decide again interactively, even if decisions already exist")

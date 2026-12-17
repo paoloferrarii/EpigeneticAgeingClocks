@@ -1,35 +1,23 @@
 # AI usage
 
-We developed the core logic ourselves: experiment design, method choices,
-exploratory notebooks, and the scientific interpretation of results. We then
-used **Claude** (Anthropic) and **Cursor (Composer)** to move ideas into
-reusable scripts, clean them up, and integrate them across the repo. Analysis
-notebooks such as `demo_pipeline.ipynb`, `report_results.ipynb`, and
-`06_downstream/downstream_applications.ipynb` are our own work (with occasional
-assistant help on plotting or boilerplate).
+We used **Claude** (Anthropic, mainly through Claude Code) and **Cursor (Composer)**.
 
-We relied on these tools more heavily for:
+**Our work.** The research question, the experimental design, the choice of methods, rankings and
+metrics, the runs on the cluster, and the interpretation of the results.
 
-- **Data / GEO plumbing:** parts of `01_data_download/` (selection, download,
-  metadata standardization) and EWAS build helpers under `05_imputation/`
-  (`download_ewas.py`, `build_ewas.py`, splits).
-- **Imputation & feature selection:** drafting and refactoring longer modules
-  under `05_imputation/` and `05_imputation/feature_selection/` (baselines,
-  training/eval loops, ranking methods).
-- **Eval & downstream:** helpers in `04_eval/` and `06_downstream/` (clock-age
-  eval, disease-after-recon, ridge weight diagnostics), plus Slurm wrappers in
-  `scripts/`.
-- **Report tooling:** `docs/report/make_report_figures.py`, LaTeX drafting /
-  editing of `docs/report/groupML4Science-submission.tex`, and short docs
-  (README / SCITAS notes).
-- **Repo glue:** path helpers in `shared/`, environment notes, and
-  reproducibility snippets.
+**Written or rewritten with AI assistance, under our direction:**
 
-We reviewed these parts, made the final decisions on methods and claims, and
-can explain and defend all of the code. Numerical tables and figures come from
-our evaluation outputs (`05_imputation/risultati_*.csv` / `.md`,
-`results/eval/*.csv`, `_clock_ages_summary/*/eval_ewas_test.csv`,
-`docs/eval/week_results.md`), not from model-invented numbers.
+- **Data** (`01_data_download/`, `02_clocks/`, EWAS scripts of `04_imputation/`): parts of the
+  download, conversion and metadata standardization code.
+- **Reconstruction** (`04_imputation/`): drafting of the longer modules (rankings, regressions,
+  models, training, evaluation), then a refactoring of the whole folder.
+- **Initial experiments** (`03_initial_experiments/`): the original notebook and analyses were ours. For the
+  submission Claude rewrote them as one module and a shorter notebook, reusing our experiments.
+- **Slurm jobs** (`scripts/`), **figure scripts** (`docs/report/fig_scripts/`) and **READMEs**.
+- **Report**: drafting and editing of the LaTeX text.
+- **Checks**: Claude compared old and new versions of refactored code on small synthetic data.
 
-A short disclosure also appears in the report appendix
-(`docs/report/groupML4Science-submission.tex`).
+We reviewed the code and the text, decided on methods and claims, and take responsibility for all
+of it. The numbers in tables and figures come from the output of our evaluation scripts.
+
+A short disclosure is also in the appendix of the report (`docs/report/report_merged.tex`).
