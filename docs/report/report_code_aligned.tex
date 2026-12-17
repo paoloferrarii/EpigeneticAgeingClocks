@@ -313,20 +313,13 @@ Meta as the baseline, across panel sizes.
 
 
 \subsection{Why the transformer stays behind}
-The transformer does not appear to overfit: training and validation $z$-MSE
-remain close. We did not tune it systematically. In preliminary single-seed
-trials on one panel (mi-mRMR, $50$k), changing the optimization settings, the
-width or the group size improved validation beta RMSE by at most
-${\approx}5\,\%$, and no variant closed the gap to ridge; a full search might
-narrow it further. We suspect the main limitation is how the
-model shares information. Unlike ridge and the MLP, where every panel site
-can directly contribute to each target, the transformer passes information
-through summaries of $128$ consecutive CpGs. This may lose useful
-long-range signals, which are important in blood methylation and can reflect
-cell composition. Two results support this explanation: smaller groups hurt,
-and the MLP performs better at $25$k and $50$k, despite having a similar
-parameter count.
-
+Training and validation $z$-MSE remain close, suggesting no overfitting. 
+Preliminary tuning on the mi-mRMR $50$k panel improved validation beta RMSE 
+by at most ${\approx}5\,\%$, without closing the gap to ridge. We suspect the 
+limitation lies in information sharing: unlike ridge and the MLP, the transformer 
+relies on summaries of $128$ consecutive CpGs, potentially losing important long-range 
+signals related to cell composition. This is supported by the poorer results with 
+smaller groups and the MLP's better performance at $25$k and $50$k, despite a similar parameter count.
 \subsection{Clock ages after reconstruction}
 \label{sec:closed}
 We score each clock on the true and the reconstructed vector and report the
