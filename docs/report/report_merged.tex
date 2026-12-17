@@ -151,25 +151,21 @@ Missing CpGs & Per sample: median $11.0\,\%$, P95 $22.2\,\%$ \\
 \section{Methods}
 % ===========================================================================
 \subsection{Panels}
-To choose which CpGs to measure, we tried $16$ ranking variants from four
-families: variance, clustering, SVD/QR decompositions and mutual
-information. In all of them, unreliable probes~\cite{Zhou2017} go to the
-bottom. We keep one variant per family: high variance with few missing
-values; clustering in SVD space followed by choosing representatives;
-orthogonal low-rank site selection; and mutual information with a redundancy
-penalty. A \emph{panel} is the top $K$ CpGs of a ranking,
-$K \in \{25,50,100\}$k. No ranking uses clock information. To compare
-rankings before the full study, we used a fast proxy: a ridge regression
-from the panel to a sample of held-out CpGs, scored on validation
-(Fig.~\ref{fig:proxy}). The clustering-based ranking comes first at $50$k
-($z$-MSE $0.275$, against $0.278$--$0.328$ for the other three).
-
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_proxy_ranking.pdf}
- \caption{Comparison of feature-selection rankings by panel size, scored by ridge validation $z$-MSE (lower is better).}
- \label{fig:proxy}
-\end{figure}
+To choose which CpGs to measure, we evaluate four ranking methods: variance,
+clustering, SVD/QR and mutual information. We rank the eligible CpGs using
+the training split; eligible sites have at most $20\,\%$ missing values,
+standard deviation of at least $0.01$, and are not unreliable probes
+~\cite{Zhou2017}. Other probes go to the bottom. The four rankings are
+\texttt{variance\_na20}
+(high variance among sites with few missing values),
+\texttt{cluster\_hybrid\_complete} (representatives of correlated CpG
+clusters), \texttt{svd\_qr} (pivoted QR for orthogonal low-rank site
+selection), and \texttt{mi\_mrmr\_diff\_lam2.0} (mutual-information
+relevance penalized by redundancy). A \emph{panel} is the top $K$ CpGs of a
+ranking, $K \in \{25,50,100\}$k. No ranking uses clock information. As a
+supplementary validation diagnostic, we also score the rankings with a ridge
+proxy (Appendix~\ref{app:proxy}); the main comparison evaluates all four
+rankings with all four imputers on the test split.
 
 \begin{table*}[t]
 \centering
@@ -216,14 +212,14 @@ against Meta shows how much the measured CpGs improve reconstruction.
 \textbf{Ridge, the performance baseline.} Ridge~\cite{Hoerl1970} reconstructs
 the residual of Meta by kernel ridge regression on the panel (linear kernel:
 one ridge regression per target on all $K$ panel sites). $\lambda$ is chosen
-on validation over $5$k tuning CpGs that are never scored. Ridge is the most
+by beta RMSE on the validation split over the target CpGs. Ridge is the most
 accurate imputer we have, but it has ${\approx}22$ billion weights at $K{=}50$k.
 
 \textbf{Light models, the core.} Two models of ${\approx}8$\,M parameters,
 trained from scratch on one GPU.
 The \emph{MLP} maps the panel $z$-scores and the metadata through one hidden
 layer of $16$ units (ReLU, dropout $0.2$) to all targets; AdamW, lr
-$10^{-3}$, early stopping on the tuning CpGs. At the transformer's
+$10^{-3}$, with checkpoint selection by validation $z$-MSE. At the transformer's
 size, it isolates the effect of the architecture from that of the budget.
 
 The \emph{light transformer} (Fig.~\ref{fig:arch}) uses grouped attention,
@@ -269,8 +265,8 @@ Transformer ($d{=}16$) & light model & $7.8$\,M & $1/2{,}800$ \\
 All results are reported on the test split ($1{,}249$ samples). For each
 panel, we evaluate how accurately each method reconstructs the unmeasured
 CpGs using beta RMSE, calculated only where measured values are available.
-All methods are evaluated on the same target CpGs within each panel; the
-transformer also uses the $5$k tuning CpGs (${\approx}1\,\%$ of the targets).
+All methods are evaluated on the same target CpGs within each panel; model
+checkpoints and ridge regularization are selected using validation data only.
 Because different panels leave different CpGs unmeasured, their RMSE values
 are not directly comparable. We therefore compare each method with Meta
 within the same panel. We also report $z$-MSE, which measures reconstruction
@@ -286,9 +282,21 @@ Table~\ref{tab:recon} shows that Meta provides a strong baseline
 methylation patterns. Still, CpG measurements improve reconstruction: the
 MLP reduces error by $8$--$11\,\%$, and the transformer by $7.4\,\%$ at
 $100$k sites. Both models have only $8$M parameters, compared with
-approximately $22$B for ridge. Beta RMSE also favours
-\texttt{variance\_na20}, but its transformer $z$-MSE is the worst at every
-$K$, suggesting that it leaves easier CpGs to predict.
+approximately $22$B for ridge. Across the table,
+\texttt{variance\_na20} has the lowest raw beta RMSE for each imputer and
+panel size. However, each ranking leaves a different set of CpGs to predict,
+so raw RMSE across rankings is not a like-for-like comparison.
+Fig.~\ref{fig:error_vs_k} compares the RMSE of all four imputers, including
+Meta as the baseline, across panel sizes.
+
+\begin{figure*}[t]
+ \centering
+ \includegraphics[width=\textwidth]{figures/fig_error_vs_k.pdf}
+ \caption{Test beta RMSE by panel size for Meta, Ridge, MLP and Transformer.
+ Each colored line is one feature-selection ranking. Within each panel,
+ methods are scored on the same target CpGs; targets differ between panels.}
+ \label{fig:error_vs_k}
+\end{figure*}
 
 \begin{figure*}[t]
  \centering
@@ -364,17 +372,17 @@ provided by the CpG panel, despite using about $2{,}800$ times fewer
 parameters than ridge. The MLP improves on Meta by $8$--$11\,\%$, while
 the transformer reaches a $7.4\,\%$ gain with $100$k sites. There is still
 a gap to ridge, but these results show that lightweight models can provide
-a useful alternative for methylation reconstruction. Clock evaluation
-reveals a remaining challenge: neither light model improves on Meta,
-showing that good reconstruction does not necessarily translate into
-accurate clock ages.
+a useful alternative for methylation reconstruction. Clock evaluation 
+shows that better reconstruction does not automatically
+lead to better age estimates. Neither light model produces more accurate
+clock ages than Meta, despite improving methylation reconstruction.
+Table~\ref{tab:recon} gives the variance ranking the lowest raw beta RMSE,
+but this does not establish it as the best panel: each ranking leaves a
+different set of CpGs to reconstruct. The validation ridge proxy gives a
+complementary result (Appendix~\ref{app:proxy}).
 
-\textbf{Limitations.} Panels were ranked
-with a ridge proxy, which favours CpGs whose information is linearly
-accessible and may discard non-linear dependencies the transformer could
-have used; that bias is conservative, since it works against the light
-models, so a clear win for a non-linear model would count for more.
-The transformer groups CpGs by array position, assuming that nearby probes
+\textbf{Limitations.} The transformer groups CpGs by array position,
+assuming that nearby probes
 are biologically related. However, consecutive probes are unevenly spaced
 and may not belong to the same regulatory unit. Using biologically defined
 groups, such as co-methylation modules from an external study, would help
@@ -470,6 +478,26 @@ genome; SNP-overlapping probes sit where a common genetic variant distorts
 the measurement. mRMR (minimum redundancy, maximum relevance) picks sites that
 are informative of the others but not of each other. The 27K array is an
 older array with ${\approx}27$k sites.
+
+\section{Feature-selection validation proxy}
+\label{app:proxy}
+As a supplementary diagnostic, we compared the four final rankings using a
+ridge-regression proxy on the validation split. The metric is $z$-MSE on
+held-out CpGs; lower is better. In Fig.~\ref{fig:proxy}, mi-mRMR is lowest
+at $25$k, while cluster-hybrid is lowest at $50$k and $100$k. The Mean
+$R^2$ curve is a reference baseline, not one of the four panel rankings.
+This proxy uses a different split and metric from Table~\ref{tab:recon};
+the main test results use raw beta RMSE on each ranking's own target CpGs.
+The proxy is therefore supplementary, not a basis for declaring one ranking
+best overall.
+
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_proxy_ranking.pdf}
+ \caption{Validation ridge-proxy $z$-MSE by panel size for the four final
+ rankings. Mean $R^2$ is shown as a reference baseline. Lower is better.}
+ \label{fig:proxy}
+\end{figure}
 
 \section{Quality control}
 \label{app:qc}
@@ -588,11 +616,12 @@ content.
 
 \section{Reproducibility}
 Code: \url{https://github.com/paoloferrarii/EpigeneticAgeingClocks},
-last commit. Training
-\texttt{05\_imputation/train.py}, Meta and Ridge
-\texttt{05\_imputation/baselines.py}, MLP \texttt{05\_imputation/mlp.py},
-evaluation (shared by all) \texttt{05\_imputation/evaluate.py}, clock policy
-\texttt{04\_eval/run\_eval.py}.
+last commit. Ranking generation:
+\texttt{04\_imputation/feature\_selection/run\_rankings.py}; training:
+\texttt{04\_imputation/train.py}; Meta and Ridge:
+\texttt{04\_imputation/ridge\_meta\_regressions.py}; evaluation:
+\texttt{04\_imputation/evaluate.py}; initial clock experiments and policies:
+\texttt{03\_initial\_experiments/initial\_experiments.py}.
 
 \section{Clock ages by panel size}
 \label{app:clockk}
