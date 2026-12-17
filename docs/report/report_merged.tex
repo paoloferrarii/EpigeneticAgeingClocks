@@ -301,13 +301,6 @@ $K$, suggesting that it leaves easier CpGs to predict.
  \label{fig:clockscatter}
 \end{figure*}
 
-\begin{figure}[t]
- \centering
- \includegraphics[width=\columnwidth]{figures/fig_training_curves.pdf}
- \caption{Validation curves of the transformer ablations
- (mi-mRMR, $50$k) against the baseline.}
- \label{fig:curves}
-\end{figure}
 
 \subsection{Why the transformer stays behind}
 The transformer does not appear to overfit: training and validation losses
@@ -531,6 +524,14 @@ $5\,\%$, we did not rerun the grid with a larger transformer. Width alone does
 not explain the remaining gap. We cannot exclude that a larger training set
 would help; we did not measure a learning curve.
 
+\begin{figure}[t]
+ \centering
+ \includegraphics[width=\columnwidth]{figures/fig_training_curves.pdf}
+ \caption{Small parameter explaration
+ (mi-mRMR, $50$k) against the baseline.}
+ \label{fig:curves}
+\end{figure}
+
 \begin{table}[t]
 \centering
 \caption{Single-factor ablations, \texttt{mi\_mrmr\_diff\_lam2.0} $K{=}50$k,
@@ -547,12 +548,6 @@ C: groups of $32$ & 0.0445 & 0.569 \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-
-
-
-
-
 
 
 \section{Width ablation: $d{=}32$}
